@@ -70,9 +70,9 @@ def minutes(value):
         return None
 
 def cycle_months(value):
-    s = str(value).replace(" ", "")
-    if any(x in s for x in ("每兩個月", "每二個月", "每2個月", "兩個月一次", "2個月一次", "雙月")): return 2
-    if any(x in s for x in ("每三個月", "每3個月", "三個月一次", "3個月一次", "每季")): return 3
+    s = str(value).replace(" ", "").replace("　", "").replace("個", "").replace("个月", "月")
+    if any(x in s for x in ("每兩個月", "每二個月", "每2個月", "每兩月", "每二月", "每2月", "兩月一次", "2月一次", "每二個月", "每2個月", "兩個月一次", "2個月一次", "雙月")): return 2
+    if any(x in s for x in ("每三個月", "每3個月", "三個月一次", "3個月一次", "每三月", "每3月", "三月一次", "3月一次", "每季", "每季度", "一季一次")): return 3
     return 0
 
 def parse_date(value):
@@ -139,7 +139,7 @@ def allocate(df, start, travel, limit, days_off):
         if cycle:
             last = parse_date(row.get("上次施工日期", ""))
             if last is None:
-                first_month = str(row.get("_首次排班月份", "")).strip()
+                first_month = str(row.get("_首次排班月份", "")).strip() or start.strftime("%Y-%m")
                 if first_month != start.strftime("%Y-%m"):
                     continue
                 count = 1
@@ -149,7 +149,7 @@ def allocate(df, start, travel, limit, days_off):
                     continue
                 count = 1
         if count == 0:
-            pending.append({"店家": name, "原因": "施工週期需人工確認"})
+            pending.append({"店家": name, "施工頻率原文": str(row.get("施工頻率", "")), "原因": "無法辨識施工頻率，請檢查原始文字"})
             continue
         try:
             duration = int(float(row.get("預估工時(分鐘)", 60) or 60))
