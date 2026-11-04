@@ -1,0 +1,116 @@
+from datetime import date, datetime, timedelta, time
+from calendar import monthrange
+import io
+import pandas as pd
+import streamlit as st
+
+st.set_page_config(page_title="耘箖環衛｜智慧排班", layout="wide")
+st.title("耘箖環衛｜智慧排班")
+st.caption("第一階段試作：施工工時、指定星期、師傅休假、交通緩衝。請人工確認交通路線及客戶限制。")
+file = st.file_uploader("匯入客戶 CSV（資料只在本次執行環境處理）", type="csv")
+month = st.date_input("排程月份", date(2026, 11, 1))
+buffer = st.number_input("兩案間交通緩衝（分鐘）", min_value=0, max_value=180, value=30, step=5)
+max_jobs = st.number_input("每位師傅每日最多案數", min_value=1, max_value=12, value=6)
+leave = {}
+cols = st.columns(4)
+for i, tech in enumerate("ABCD"):
+    raw = cols[i].text_input(f"{tech} 師傅休假日", placeholder="2026-11-12,2026-11-20")
+    leave[tech] = {x.strip() for x in raw.split(",") if x.strip()}
+st.info("週一至週五 08:00–17:00；12:00–13:00 午休。未能排入的案件不會消失。")
+
+def allowed_days(value):
+    text = str(value).strip()
+    if not text or text in ("nan", "不限", "皆可", "每天"):
+        return set(range(5))
+    mapping = {"一": 0, "二": 1, "三": 2, "四": 3, "五": 4}
+    found = {v for k, v in mapping.items() if ("週" + k) in text or ("星期" + k) in text}
+    return found if found else set(range(5))
+
+def minutes(value):
+    try:
+        parts = str(value).strip().split(":")
+        return int(parts[0]) * 60 + int(parts[1])
+    except (ValueError, IndexError):
+        return None
+
+def frequency(value):
+    s = str(value).replace(" ", "")
+    if any(x in s for x in ("每月三次", "每個月三次", "每月3次")): return 3
+    if any(x in s for x in ("每月兩次", "每個月兩次", "每月二次", "每個月二次", "每月2次")): return 2
+    if any(x in s for x in ("每月一次", "每個月一次", "每月1次", "每個月1次")): return 1
+    return 0
+
+def allocate(df, start, travel, limit, days_off):
+    end = monthrange(start.year, start.month)[1]
+    dates = [date(start.year, start.month, d) for d in range(1, end + 1) if date(start.year, start.month, d).weekday() < 5]
+    occupied = {(d, t): [] for d in dates for t in "ABCD"}
+    regions = {}
+    scheduled, pending = [], []
+    for _, row in df.iterrows():
+        name = str(row.get("客戶／案場", "")).strip()
+        if not name: continue
+        count = frequency(row.get("施工頻率", ""))
+        if count == 0:
+            pending.append({"店家": name, "原因": "施工週期需人工確認"})
+            continue
+        try:
+            duration = int(float(row.get("預估工時(分鐘)", 60) or 60))
+            if duration <= 0: raise ValueError
+        except ValueError:
+            pending.append({"店家": name, "原因": "施工工時無效"})
+            continue
+        area = str(row.get("區域", "")).strip()
+        pref = minutes(row.get("建議施工時間", ""))
+        permitted = allowed_days(row.get("可施工星期", ""))
+        fixed_tech = str(row.get("指定防治師", "")).strip().upper()
+        techs = [fixed_tech] if fixed_tech in "ABCD" and fixed_tech else list("ABCD")
+        for visit in range(count):
+            earliest = 1 + visit * (end // count)
+            latest = end if visit == count - 1 else (visit + 1) * (end // count) + 5
+            candidates = []
+            for d in dates:
+                if not earliest <= d.day <= latest or d.weekday() not in permitted: continue
+                for tech in techs:
+                    if d.isoformat() in days_off[tech]: continue
+                    appointments = occupied[(d, tech)]
+                    if len(appointments) >= limit: continue
+                    region = regions.get((d, tech))
+                    if region and region != area: continue
+                    slots = [pref] if pref is not None else list(range(480, 1021, 15))
+                    for begin in slots:
+                        finish = begin + duration
+                        if begin < 480 or finish > 1020 or (begin < 780 and finish > 720): continue
+                        if any(not (finish + travel <= a or begin >= b + travel) for a, b in appointments): continue
+                        candidates.append((len(appointments), d, tech, begin, finish))
+                        break
+            if not candidates:
+                pending.append({"店家": name, "第幾次": visit + 1, "原因": "指定星期／時間、工時、休假或容量衝突"})
+                continue
+            _, d, tech, begin, finish = min(candidates)
+            occupied[(d, tech)].append((begin, finish))
+            regions[(d, tech)] = area
+            scheduled.append({"日期": d.isoformat(), "師傅": tech, "開始": f"{begin//60:02d}:{begin%60:02d}", "結束": f"{finish//60:02d}:{finish%60:02d}", "區域": area, "店家": name, "第幾次": visit + 1})
+    return pd.DataFrame(scheduled), pd.DataFrame(pending)
+
+if file:
+    try:
+        df = pd.read_csv(file, dtype=str).fillna("")
+    except Exception as exc:
+        st.error(f"CSV 無法讀取：{exc}")
+        st.stop()
+    required = {"客戶／案場", "區域", "施工頻率", "預估工時(分鐘)"}
+    if missing := required - set(df.columns):
+        st.error("缺少必要欄位：" + "、".join(sorted(missing)))
+        st.stop()
+    st.write(f"匯入 {len(df)} 筆資料")
+    if st.button("產生試排班", type="primary"):
+        scheduled, pending = allocate(df, month, buffer, max_jobs, leave)
+        st.subheader(f"已排：{len(scheduled)} 趟")
+        st.dataframe(scheduled, use_container_width=True)
+        st.subheader(f"待確認／待排：{len(pending)} 趟")
+        st.dataframe(pending, use_container_width=True)
+        output = io.BytesIO()
+        with pd.ExcelWriter(output, engine="openpyxl") as writer:
+            scheduled.to_excel(writer, sheet_name="排程明細", index=False)
+            pending.to_excel(writer, sheet_name="待排清單", index=False)
+        st.download_button("下載試排 Excel", output.getvalue(), "排班試排.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
