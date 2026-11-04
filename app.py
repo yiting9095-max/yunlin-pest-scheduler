@@ -69,10 +69,29 @@ def minutes(value):
     except (ValueError, IndexError):
         return None
 
+def normalized_frequency(value):
+    s = str(value).strip().replace(" ", "").replace("　", "").replace("個", "")
+    for old, new in (("壹", "一"), ("貳", "二"), ("參", "三"), ("兩", "二"), ("１", "1"), ("２", "2"), ("３", "3"), ("６", "6")):
+        s = s.replace(old, new)
+    return s
+
 def cycle_months(value):
-    s = str(value).replace(" ", "").replace("　", "").replace("個", "").replace("个月", "月")
-    if any(x in s for x in ("每兩個月", "每二個月", "每2個月", "每兩月", "每二月", "每2月", "兩月一次", "2月一次", "每二個月", "每2個月", "兩個月一次", "2個月一次", "雙月")): return 2
-    if any(x in s for x in ("每三個月", "每3個月", "三個月一次", "3個月一次", "每三月", "每3月", "三月一次", "3月一次", "每季", "每季度", "一季一次")): return 3
+    s = normalized_frequency(value)
+    # 先辨識每半年兩次，避免誤判為每半年一次。
+    if any(x in s for x in ("每半年二次", "半年二次", "每半年2次", "半年2次")):
+        return 3
+    if any(x in s for x in ("一年共六次", "一年6次", "每年六次", "每年6次", "每一年六次", "每一年6次")):
+        return 2
+    if any(x in s for x in ("每一年二次", "每一年2次", "每年二次", "每年2次", "一年二次", "一年2次")):
+        return 6
+    if any(x in s for x in ("每半年一次", "半年一次", "每六月一次", "每6月一次")):
+        return 6
+    if any(x in s for x in ("每一年一次", "每年一次", "一年一次", "一年一次巡視", "每12月一次")):
+        return 12
+    if any(x in s for x in ("每二月", "每2月", "二月一次", "2月一次", "雙月")):
+        return 2
+    if any(x in s for x in ("每三月", "每3月", "三月一次", "3月一次", "每季", "每季度", "一季一次")):
+        return 3
     return 0
 
 def parse_date(value):
@@ -86,10 +105,11 @@ def customer_key(row):
     return str(row.get("客戶編號", "")).strip() or str(row.get("客戶／案場", "")).strip()
 
 def frequency(value):
-    s = str(value).replace(" ", "")
-    if any(x in s for x in ("每月三次", "每個月三次", "每月3次")): return 3
-    if any(x in s for x in ("每月兩次", "每個月兩次", "每月二次", "每個月二次", "每月2次")): return 2
-    if any(x in s for x in ("每月一次", "每個月一次", "每月1次", "每個月1次")): return 1
+    s = normalized_frequency(value)
+    if s in ("每月", "每月一次", "每月1次", "每一月一次"): return 1
+    if any(x in s for x in ("每月三次", "每月3次")): return 3
+    if any(x in s for x in ("每月二次", "每月2次")): return 2
+    if any(x in s for x in ("每月一次", "每月1次")): return 1
     return 0
 
 # 鄰近區域群組為排班啟發式規則，並非即時導航路程。
