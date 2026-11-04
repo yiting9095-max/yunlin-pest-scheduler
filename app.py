@@ -93,7 +93,14 @@ def allocate(df, start, travel, limit, days_off):
             if not candidates:
                 pending.append({"店家": name, "第幾次": visit + 1, "原因": "指定星期／時間、工時、休假或容量衝突"})
                 continue
-            _, d, tech, begin, finish = min(candidates)
+            def rest_score(item):
+                _, d, tech, begin, finish = item
+                jobs = occupied[(d, tech)]
+                intervals = sorted(jobs + [(begin, finish)])
+                gaps = [b[0] - a[1] for a, b in zip(intervals, intervals[1:])]
+                rest_gap = max(gaps, default=0)
+                return (0 if rest_gap >= 60 else 1 if rest_gap >= 30 else 2, len(jobs), d, begin)
+            _, d, tech, begin, finish = min(candidates, key=rest_score)
             occupied[(d, tech)].append((begin, finish))
             regions[(d, tech)] = area
             scheduled.append({"日期": d.isoformat(), "師傅": tech, "開始": f"{begin//60:02d}:{begin%60:02d}", "結束": f"{finish//60:02d}:{finish%60:02d}", "區域": area, "店家": name, "第幾次": visit + 1})
