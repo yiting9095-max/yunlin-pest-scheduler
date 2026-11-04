@@ -139,12 +139,15 @@ def allocate(df, start, travel, limit, days_off):
         if cycle:
             last = parse_date(row.get("上次施工日期", ""))
             if last is None:
-                pending.append({"店家": name, "原因": "跨月週期缺少上次完成施工日期"})
-                continue
-            months = elapsed_months(last, start)
-            if months < cycle or months % cycle:
-                continue
-            count = 1
+                first_month = str(row.get("_首次排班月份", "")).strip()
+                if first_month != start.strftime("%Y-%m"):
+                    continue
+                count = 1
+            else:
+                months = elapsed_months(last, start)
+                if months < cycle or months % cycle:
+                    continue
+                count = 1
         if count == 0:
             pending.append({"店家": name, "原因": "施工週期需人工確認"})
             continue
@@ -310,7 +313,10 @@ for record in saved_customers:
     if not cycle: continue
     last = parse_date(record.get("last_completed"))
     if last is None:
-        missing_dates.append(record["customer_key"])
+        if details.get("_首次排班月份") == month_key:
+            due.append(details)
+        else:
+            missing_dates.append(record["customer_key"])
     elif elapsed_months(last, month) >= cycle and elapsed_months(last, month) % cycle == 0:
         details["上次施工日期"] = last.isoformat()
         due.append(details)
@@ -319,7 +325,7 @@ with st.sidebar:
     st.subheader("🔁 跨月提醒")
     st.write(f"本月應排：{len(due)} 家")
     if due: st.write("、".join(str(x.get("客戶／案場", "")) for x in due[:20]))
-    if missing_dates: st.warning(f"{len(missing_dates)} 家缺少上次完工日期")
+    if missing_dates: st.info(f"{len(missing_dates)} 家尚未確認首次完工；不會擅自推進施工週期")
 
 if files:
     frames = []
@@ -353,12 +359,17 @@ if files:
                 if not key: continue
                 last = parse_date(customer.get("上次施工日期", ""))
                 previous = existing.get(key, {})
-                records.append({"customer_key": key, "details": {str(k): str(v) for k, v in customer.items()},
+                details = {str(k): str(v) for k, v in customer.items()}
+                details["_首次排班月份"] = (previous.get("details") or {}).get("_首次排班月份") or month_key
+                records.append({"customer_key": key, "details": details,
                                 "last_completed": previous.get("last_completed") or (last.isoformat() if last else None)})
             upsert_customers(records)
             st.success(f"已保存 {len(records)} 家跨月客戶")
         except Exception as exc:
             st.error("跨月客戶保存失敗：" + str(exc))
+    if not recurring.empty:
+        first_months = {r["customer_key"]: (r.get("details") or {}).get("_首次排班月份") for r in saved_customers}
+        df["_首次排班月份"] = df.apply(lambda r: first_months.get(customer_key(r)) or month_key, axis=1)
     if due:
         keys = {customer_key(r) for _, r in df.iterrows()}
         extra = [r for r in due if customer_key(r) not in keys]
