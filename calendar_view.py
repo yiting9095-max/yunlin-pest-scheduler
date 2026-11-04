@@ -31,8 +31,8 @@ def validate_schedule(df, days_off, travel, limit):
             continue
         if day.weekday() >= 5 or day.isoformat() in days_off[tech]:
             issues.append(f"第 {i+1} 列：師傅休假或週末")
-        if start is None or end is None or start >= end or start < 480 or end > 1020 or (start < 780 and end > 720):
-            issues.append(f"第 {i+1} 列：工時超出 08:00–17:00 或跨越午休")
+        if start is None or end is None or start >= end or start < 480 or end > 1020:
+            issues.append(f"第 {i+1} 列：工時超出 08:00–17:00 ")
     for (day, tech), g in df.groupby(["日期", "師傅"], dropna=False):
         if len(g) > limit:
             issues.append(f"{day} {tech}：超過每日 {limit} 案")
