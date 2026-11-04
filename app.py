@@ -5,7 +5,7 @@ import pandas as pd
 import streamlit as st
 from calendar_view import show_calendar
 from auth import login
-from schedule_store import configured, load_month, save_month, list_months
+from schedule_store import configured, load_month, save_month, list_months, load_customers, upsert_customers, mark_completed
 
 st.set_page_config(page_title="耘箖環衛｜智慧排班", layout="wide")
 user = login()
@@ -69,6 +69,22 @@ def minutes(value):
     except (ValueError, IndexError):
         return None
 
+def cycle_months(value):
+    s = str(value).replace(" ", "")
+    if any(x in s for x in ("每兩個月", "每二個月", "每2個月", "兩個月一次", "2個月一次", "雙月")): return 2
+    if any(x in s for x in ("每三個月", "每3個月", "三個月一次", "3個月一次", "每季")): return 3
+    return 0
+
+def parse_date(value):
+    try: return pd.to_datetime(value, errors="raise").date()
+    except (ValueError, TypeError, OverflowError): return None
+
+def elapsed_months(a, b):
+    return (b.year - a.year) * 12 + b.month - a.month
+
+def customer_key(row):
+    return str(row.get("客戶編號", "")).strip() or str(row.get("客戶／案場", "")).strip()
+
 def frequency(value):
     s = str(value).replace(" ", "")
     if any(x in s for x in ("每月三次", "每個月三次", "每月3次")): return 3
@@ -119,6 +135,16 @@ def allocate(df, start, travel, limit, days_off):
         if not name:
             continue
         count = frequency(row.get("施工頻率", ""))
+        cycle = cycle_months(row.get("施工頻率", ""))
+        if cycle:
+            last = parse_date(row.get("上次施工日期", ""))
+            if last is None:
+                pending.append({"店家": name, "原因": "跨月週期缺少上次完成施工日期"})
+                continue
+            months = elapsed_months(last, start)
+            if months < cycle or months % cycle:
+                continue
+            count = 1
         if count == 0:
             pending.append({"店家": name, "原因": "施工週期需人工確認"})
             continue
@@ -253,6 +279,48 @@ if st.session_state.get("active_month") != month_key:
             st.error(f"讀取歷史班表失敗：{exc}")
 if not configured():
     st.warning("尚未連接 Supabase；目前班表不會永久保存。")
+saved_customers = []
+if configured():
+    try:
+        saved_customers = load_customers()
+    except Exception as exc:
+        st.warning("跨月資料庫尚未啟用，請建立 customer_cycles 資料表：" + str(exc))
+
+with st.expander("🔁 跨月客戶與完工登記"):
+    st.caption("施工完成後請登記實際完工日期；只有排班不算完工。")
+    if saved_customers:
+        st.dataframe(pd.DataFrame([{"客戶": r["customer_key"], "頻率": r["details"].get("施工頻率", ""),
+                                    "上次完工": r.get("last_completed") or "未登記"} for r in saved_customers]),
+                     hide_index=True, use_container_width=True)
+        selected = st.selectbox("選擇完工客戶", [r["customer_key"] for r in saved_customers])
+        completed = st.date_input("實際完工日期", date.today(), key="completed_date")
+        if st.button("確認完工"):
+            try:
+                mark_completed(selected, completed.isoformat())
+                st.success("完工日期已保存")
+                st.rerun()
+            except Exception as exc:
+                st.error("儲存失敗：" + str(exc))
+
+due = []
+missing_dates = []
+for record in saved_customers:
+    details = dict(record.get("details") or {})
+    cycle = cycle_months(details.get("施工頻率", ""))
+    if not cycle: continue
+    last = parse_date(record.get("last_completed"))
+    if last is None:
+        missing_dates.append(record["customer_key"])
+    elif elapsed_months(last, month) >= cycle and elapsed_months(last, month) % cycle == 0:
+        details["上次施工日期"] = last.isoformat()
+        due.append(details)
+with st.sidebar:
+    st.divider()
+    st.subheader("🔁 跨月提醒")
+    st.write(f"本月應排：{len(due)} 家")
+    if due: st.write("、".join(str(x.get("客戶／案場", "")) for x in due[:20]))
+    if missing_dates: st.warning(f"{len(missing_dates)} 家缺少上次完工日期")
+
 if files:
     frames = []
     for uploaded in files:
@@ -275,6 +343,28 @@ if files:
         st.error('沒有符合必要欄位的檔案，請檢查 Excel 第一個工作表。')
         st.stop()
     df = pd.concat(valid, ignore_index=True)
+    recurring = df[df["施工頻率"].map(cycle_months).gt(0)]
+    if configured() and not recurring.empty:
+        try:
+            existing = {r["customer_key"]: r for r in saved_customers}
+            records = []
+            for _, customer in recurring.iterrows():
+                key = customer_key(customer)
+                if not key: continue
+                last = parse_date(customer.get("上次施工日期", ""))
+                previous = existing.get(key, {})
+                records.append({"customer_key": key, "details": {str(k): str(v) for k, v in customer.items()},
+                                "last_completed": previous.get("last_completed") or (last.isoformat() if last else None)})
+            upsert_customers(records)
+            st.success(f"已保存 {len(records)} 家跨月客戶")
+        except Exception as exc:
+            st.error("跨月客戶保存失敗：" + str(exc))
+    if due:
+        keys = {customer_key(r) for _, r in df.iterrows()}
+        extra = [r for r in due if customer_key(r) not in keys]
+        if extra:
+            df = pd.concat([df, pd.DataFrame(extra)], ignore_index=True)
+            st.info(f"已自動帶入 {len(extra)} 家跨月客戶")
     st.caption(f'已合併 {len(valid)} 個檔案，共 {len(df)} 筆。請留意重複資料不會自動去除。')
     required = {"客戶／案場", "區域", "施工頻率", "預估工時(分鐘)"}
     if missing := required - set(df.columns):
@@ -293,6 +383,17 @@ if files:
                 st.error(f"資料庫儲存失敗：{exc}")
         else:
             st.session_state["schedule_result"] = result
+if not files and due:
+    st.info(f"本月有 {len(due)} 家跨月客戶，無須重新上傳 Excel。")
+    if st.button("產生跨月客戶試排班"):
+        result = allocate(pd.DataFrame(due), month, buffer, max_jobs, leave)
+        try:
+            save_month(month_key, result[0], result[1])
+            st.session_state["schedule_result"] = result
+            st.success("已儲存；注意本操作會覆蓋該月原班表。")
+        except Exception as exc:
+            st.error("儲存失敗：" + str(exc))
+
 if "schedule_result" in st.session_state:
         scheduled, pending = st.session_state["schedule_result"]
         st.subheader("🔎 搜尋店家排班")
