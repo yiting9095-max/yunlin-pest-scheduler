@@ -14,7 +14,7 @@ if user["role"] == "tech":
     st.info("師傅帳號權限已建立，但尚未接入共享資料庫。管理員匯入的班表目前不會同步到師傅帳號，正式使用前須完成資料同步及權限測試。")
     st.stop()
 st.title("耘箖環衛｜智慧排班")
-st.caption("效率優先排滿模式：同區域集中、填補空檔、保留午休與交通緩衝。請人工確認交通路線及客戶限制。")
+st.caption("效率與每日工作量兼顧：優先補足低工時師傅、同區域集中、保留午休及交通緩衝。跨區暫以至少 90 分鐘估算，請人工核對實際路程。")
 files = st.file_uploader("一次匯入多個客戶 Excel（.xlsx）或 CSV", type=["xlsx", "csv"], accept_multiple_files=True)
 month = st.date_input("排程月份", date(2026, 11, 1))
 buffer = st.number_input("兩案間交通緩衝（分鐘）", min_value=0, max_value=180, value=30, step=5)
@@ -24,7 +24,7 @@ cols = st.columns(4)
 for i, tech in enumerate("ABCD"):
     raw = cols[i].text_input(f"{tech} 師傅休假日", placeholder="2026-11-12,2026-11-20")
     leave[tech] = {x.strip() for x in raw.split(",") if x.strip()}
-st.info("效率優先排滿：週一至週五 08:00–17:00，11:00–14:30 間保留至少 30 分鐘彈性午休；同區域優先，未能排入的案件列入待排。")
+st.info("每日工作量不足優先補足：週一至週五 08:00–17:00，11:00–14:30 保留至少 30 分鐘午休；同區域優先，跨區保守預留至少 90 分鐘，未能排入的案件列入待排。")
 
 def allowed_days(value):
     text = str(value).strip()
@@ -49,7 +49,7 @@ def frequency(value):
     return 0
 
 def allocate(df, start, travel, limit, days_off):
-    """效率優先：同區域集中、優先填滿既有工作日，保留午休及交通緩衝。"""
+    """每日低工時優先補足；同區域優先，跨區保守緩衝，保留午休。"""
     end = monthrange(start.year, start.month)[1]
     dates = [date(start.year, start.month, d) for d in range(1, end + 1)
              if date(start.year, start.month, d).weekday() < 5]
@@ -134,20 +134,28 @@ def allocate(df, start, travel, limit, days_off):
                 if len(appointments) >= limit:
                     continue
                 areas = {x["area"] for x in appointments if x["area"]}
-                # 同一天以同區域為主；不同區域缺乏實際路程資料，不強行混排。
-                if areas and job["area"] and job["area"] not in areas:
-                    continue
+                cross_area = bool(areas and job["area"] and job["area"] not in areas)
+                # 無路線資料時，跨區採保守的 90 分鐘緩衝（若使用者設定更長則沿用）。
+                # 同區域仍使用畫面設定的交通緩衝。
+                required_gap = max(travel, 90) if cross_area else travel
                 for begin, finish in available_slots(appointments, job["duration"], job["pref"]):
+                    if any(not (finish + required_gap <= item["begin"] or
+                                begin >= item["finish"] + required_gap) for item in appointments):
+                        continue
                     ordered = sorted(appointments + [{"begin": begin, "finish": finish}],
                                      key=lambda x: x["begin"])
-                    internal_gaps = sum(max(0, nxt["begin"] - cur["finish"] - travel)
+                    internal_gaps = sum(max(0, nxt["begin"] - cur["finish"] - required_gap)
                                         for cur, nxt in zip(ordered, ordered[1:]))
-                    # 優先同區域、已經有工作的師傅／日期，減少空檔及跨區移動。
                     same_area = sum(x["area"] == job["area"] for x in appointments)
+                    workload = sum(x["finish"] - x["begin"] for x in appointments)
+                    # 先讓當天工時過少的師傅有工作，再以區域與交通空檔決定。
+                    # 以 240 分鐘作為優先補足的目標，不是硬性工作量下限。
+                    underloaded = workload < 240
                     score = (
-                        0 if same_area else 1 if appointments else 2,
+                        0 if underloaded else 1,
+                        workload if underloaded else -same_area,
+                        0 if same_area else 1 if not cross_area else 2,
                         internal_gaps,
-                        -sum(x["finish"] - x["begin"] for x in appointments),
                         d,
                         begin,
                         tech,
