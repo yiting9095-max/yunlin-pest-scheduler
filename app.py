@@ -4,8 +4,14 @@ import io
 import pandas as pd
 import streamlit as st
 from calendar_view import show_calendar
+from auth import login
 
 st.set_page_config(page_title="耘箖環衛｜智慧排班", layout="wide")
+user = login()
+if user["role"] == "tech":
+    st.title("耘箖環衛｜" + user["technician"] + " 師傅行程")
+    st.info("師傅帳號權限已建立，但尚未接入共享資料庫。管理員匯入的班表目前不會同步到師傅帳號，正式使用前須完成資料同步及權限測試。")
+    st.stop()
 st.title("耘箖環衛｜智慧排班")
 st.caption("第一階段試作：施工工時、指定星期、師傅休假、交通緩衝。請人工確認交通路線及客戶限制。")
 file = st.file_uploader("匯入客戶 CSV（資料只在本次執行環境處理）", type="csv")
@@ -104,7 +110,10 @@ if file:
         st.error("缺少必要欄位：" + "、".join(sorted(missing)))
         st.stop()
     st.write(f"匯入 {len(df)} 筆資料")
-    if st.button("產生試排班", type="primary"):\n        st.session_state.pop("calendar_editor", None)\n        st.session_state["schedule_result"] = allocate(df, month, buffer, max_jobs, leave)\n    if "schedule_result" in st.session_state:
+    if st.button("產生試排班", type="primary"):
+        st.session_state.pop("calendar_editor", None)
+        st.session_state["schedule_result"] = allocate(df, month, buffer, max_jobs, leave)
+    if "schedule_result" in st.session_state:
         scheduled, pending = st.session_state["schedule_result"]
         st.subheader(f"已排：{len(scheduled)} 趟")
         st.dataframe(scheduled, use_container_width=True)
@@ -115,4 +124,5 @@ if file:
             scheduled.to_excel(writer, sheet_name="排程明細", index=False)
             pending.to_excel(writer, sheet_name="待排清單", index=False)
         st.download_button("下載試排 Excel", output.getvalue(), "排班試排.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-\n        show_calendar(scheduled, leave, buffer, max_jobs)\n
+
+        show_calendar(scheduled, leave, buffer, max_jobs)
