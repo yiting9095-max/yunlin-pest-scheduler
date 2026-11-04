@@ -14,7 +14,7 @@ if user["role"] == "tech":
     st.stop()
 st.title("耘箖環衛｜智慧排班")
 st.caption("第一階段試作：施工工時、指定星期、師傅休假、交通緩衝。請人工確認交通路線及客戶限制。")
-file = st.file_uploader("匯入客戶 CSV（資料只在本次執行環境處理）", type="csv")
+file = st.file_uploader("匯入客戶 Excel（.xlsx）或 CSV（資料只在本次執行環境處理）", type=["xlsx", "csv"])
 month = st.date_input("排程月份", date(2026, 11, 1))
 buffer = st.number_input("兩案間交通緩衝（分鐘）", min_value=0, max_value=180, value=30, step=5)
 max_jobs = st.number_input("每位師傅每日最多案數", min_value=1, max_value=12, value=6)
@@ -108,9 +108,10 @@ def allocate(df, start, travel, limit, days_off):
 
 if file:
     try:
-        df = pd.read_csv(file, dtype=str).fillna("")
+        df = (pd.read_excel(file, dtype=str, engine="openpyxl") if file.name.lower().endswith(".xlsx") else pd.read_csv(file, dtype=str, encoding="utf-8-sig")).fillna("")
+        df.columns = df.columns.astype(str).str.strip()
     except Exception as exc:
-        st.error(f"CSV 無法讀取：{exc}")
+        st.error(f"檔案無法讀取：{exc}")
         st.stop()
     required = {"客戶／案場", "區域", "施工頻率", "預估工時(分鐘)"}
     if missing := required - set(df.columns):
