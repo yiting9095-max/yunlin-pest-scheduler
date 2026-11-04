@@ -139,6 +139,21 @@ if files:
         st.session_state["schedule_result"] = allocate(df, month, buffer, max_jobs, leave)
     if "schedule_result" in st.session_state:
         scheduled, pending = st.session_state["schedule_result"]
+        st.subheader("🔎 搜尋店家排班")
+        search_shop = st.text_input("輸入店家名稱（可輸入部分名稱）", key="shop_search", placeholder="例如：全聯")
+        if search_shop.strip():
+            keyword = search_shop.strip()
+            found = scheduled[scheduled["店家"].astype(str).str.contains(keyword, case=False, regex=False, na=False)] if "店家" in scheduled.columns else scheduled.iloc[0:0]
+            pending_found = pending[pending["店家"].astype(str).str.contains(keyword, case=False, regex=False, na=False)] if "店家" in pending.columns else pending.iloc[0:0]
+            if not found.empty:
+                st.success(f"找到 {len(found)} 筆已排班紀錄")
+                display_cols = [c for c in ["店家", "日期", "開始", "結束", "師傅", "區域", "第幾次"] if c in found.columns]
+                st.dataframe(found[display_cols].sort_values(["日期", "開始"]), use_container_width=True, hide_index=True)
+            if not pending_found.empty:
+                st.warning(f"另有 {len(pending_found)} 筆待排／待確認")
+                st.dataframe(pending_found, use_container_width=True, hide_index=True)
+            if found.empty and pending_found.empty:
+                st.info("找不到符合的店家，請嘗試縮短關鍵字，或確認是否已匯入該店家。")
         st.subheader(f"已排：{len(scheduled)} 趟")
         st.dataframe(scheduled, use_container_width=True)
         st.subheader(f"待確認／待排：{len(pending)} 趟")
