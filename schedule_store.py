@@ -29,3 +29,15 @@ def save_month(month, scheduled, pending):
 def list_months():
     """List persisted monthly schedules, newest first, without fetching customer details."""
     return api("GET", "monthly_schedules?select=month,updated_at&order=month.desc&limit=120") or []
+
+def load_customers():
+    return api("GET", "customer_cycles?select=customer_key,details,last_completed&order=customer_key.asc") or []
+
+def upsert_customers(rows):
+    if rows:
+        api("POST", "customer_cycles?on_conflict=customer_key", rows,
+            "resolution=merge-duplicates,return=minimal")
+
+def mark_completed(customer_key, completed_date):
+    api("PATCH", "customer_cycles?customer_key=eq." + __import__("urllib.parse", fromlist=["quote"]).quote(customer_key, safe=""),
+        {"last_completed": completed_date}, "return=minimal")
