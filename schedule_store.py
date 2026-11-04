@@ -25,3 +25,7 @@ def save_month(month, scheduled, pending):
     def rows(df):
         return json.loads(df.to_json(orient="records", force_ascii=False, date_format="iso"))
     api("POST", "monthly_schedules?on_conflict=month", [{"month": month, "scheduled": rows(scheduled), "pending": rows(pending)}], "resolution=merge-duplicates,return=minimal")
+
+def list_months():
+    """List persisted monthly schedules, newest first, without fetching customer details."""
+    return api("GET", "monthly_schedules?select=month,updated_at&order=month.desc&limit=120") or []
