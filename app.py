@@ -23,7 +23,7 @@ cols = st.columns(4)
 for i, tech in enumerate("ABCD"):
     raw = cols[i].text_input(f"{tech} 師傅休假日", placeholder="2026-11-12,2026-11-20")
     leave[tech] = {x.strip() for x in raw.split(",") if x.strip()}
-st.info("週一至週五 08:00–17:00；12:00–13:00 午休。未能排入的案件不會消失。")
+st.info("週一至週五 08:00–17:00；午休彈性安排，不固定鎖定時段。未能排入的案件不會消失。")
 
 def allowed_days(value):
     text = str(value).strip()
@@ -86,7 +86,7 @@ def allocate(df, start, travel, limit, days_off):
                     slots = [pref] if pref is not None else list(range(480, 1021, 15))
                     for begin in slots:
                         finish = begin + duration
-                        if begin < 480 or finish > 1020 or (begin < 780 and finish > 720): continue
+                        if begin < 480 or finish > 1020: continue
                         if any(not (finish + travel <= a or begin >= b + travel) for a, b in appointments): continue
                         candidates.append((len(appointments), d, tech, begin, finish))
                         break
