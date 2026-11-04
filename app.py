@@ -14,7 +14,7 @@ if user["role"] == "tech":
     st.info("師傅帳號權限已建立，但尚未接入共享資料庫。管理員匯入的班表目前不會同步到師傅帳號，正式使用前須完成資料同步及權限測試。")
     st.stop()
 st.title("耘箖環衛｜智慧排班")
-st.caption("效率與每日工作量兼顧：優先補足低工時師傅、同區域集中、保留午休及交通緩衝。跨區暫以至少 90 分鐘估算，請人工核對實際路程。")
+st.caption("鄰近區域排班：水林／北港／新港可同日安排，優先補足低工時師傅。鄰近區域暫留至少 45 分鐘、其他跨區至少 90 分鐘，請依實際地址核對。")
 files = st.file_uploader("一次匯入多個客戶 Excel（.xlsx）或 CSV", type=["xlsx", "csv"], accept_multiple_files=True)
 month = st.date_input("排程月份", date(2026, 11, 1))
 buffer = st.number_input("兩案間交通緩衝（分鐘）", min_value=0, max_value=180, value=30, step=5)
@@ -24,7 +24,7 @@ cols = st.columns(4)
 for i, tech in enumerate("ABCD"):
     raw = cols[i].text_input(f"{tech} 師傅休假日", placeholder="2026-11-12,2026-11-20")
     leave[tech] = {x.strip() for x in raw.split(",") if x.strip()}
-st.info("每日工作量不足優先補足：週一至週五 08:00–17:00，11:00–14:30 保留至少 30 分鐘午休；同區域優先，跨區保守預留至少 90 分鐘，未能排入的案件列入待排。")
+st.info("週一至週五 08:00–17:00；11:00–14:30 保留至少 30 分鐘午休。同區域優先、鄰近區域可跨區，交通緩衝僅為估算，未排入案件列待排。")
 
 def allowed_days(value):
     text = str(value).strip()
@@ -47,6 +47,36 @@ def frequency(value):
     if any(x in s for x in ("每月兩次", "每個月兩次", "每月二次", "每個月二次", "每月2次")): return 2
     if any(x in s for x in ("每月一次", "每個月一次", "每月1次", "每個月1次")): return 1
     return 0
+
+# 鄰近區域群組為排班啟發式規則，並非即時導航路程。
+# 將縣市前綴去掉，讓「雲林縣水林鄉」與「水林」可互相比對。
+def normalized_area(value):
+    area = str(value).strip().replace("臺", "台").replace(" ", "")
+    for prefix in ("雲林縣", "嘉義縣", "嘉義市", "台南市", "臺南市"):
+        if area.startswith(prefix):
+            area = area[len(prefix):]
+    for suffix in ("鄉", "鎮", "市", "區"):
+        if area.endswith(suffix):
+            area = area[:-1]
+    return area
+
+NEARBY_AREAS = (
+    {"水林", "北港", "新港"},
+    {"麥寮", "台西", "東勢", "崙背", "褒忠"},
+    {"虎尾", "土庫", "元長", "斗南"},
+    {"斗六", "林內", "古坑", "莿桐"},
+    {"西螺", "二崙", "崙背", "莿桐"},
+)
+
+def area_relation(left, right):
+    a, b = normalized_area(left), normalized_area(right)
+    if not a or not b:
+        return 2
+    if a == b:
+        return 0
+    if any(a in group and b in group for group in NEARBY_AREAS):
+        return 1
+    return 2
 
 def allocate(df, start, travel, limit, days_off):
     """每日低工時優先補足；同區域優先，跨區保守緩衝，保留午休。"""
@@ -133,28 +163,30 @@ def allocate(df, start, travel, limit, days_off):
                 appointments = occupied[(d, tech)]
                 if len(appointments) >= limit:
                     continue
-                areas = {x["area"] for x in appointments if x["area"]}
-                cross_area = bool(areas and job["area"] and job["area"] not in areas)
-                # 無路線資料時，跨區採保守的 90 分鐘緩衝（若使用者設定更長則沿用）。
-                # 同區域仍使用畫面設定的交通緩衝。
-                required_gap = max(travel, 90) if cross_area else travel
+                # 相同區域、鄰近區域、其他區域使用不同保守交通緩衝。
+                # 不以鄉鎮相鄰代替實際路程；正式派工仍須確認地址。
+                def gap_for(other_area):
+                    relation = area_relation(other_area, job["area"])
+                    return max(travel, 90 if relation == 2 else 45 if relation == 1 else 0)
+
                 for begin, finish in available_slots(appointments, job["duration"], job["pref"]):
-                    if any(not (finish + required_gap <= item["begin"] or
-                                begin >= item["finish"] + required_gap) for item in appointments):
+                    if any(not (finish + gap_for(item["area"]) <= item["begin"] or
+                                begin >= item["finish"] + gap_for(item["area"])) for item in appointments):
                         continue
-                    ordered = sorted(appointments + [{"begin": begin, "finish": finish}],
+                    ordered = sorted(appointments + [{"begin": begin, "finish": finish, "area": job["area"]}],
                                      key=lambda x: x["begin"])
-                    internal_gaps = sum(max(0, nxt["begin"] - cur["finish"] - required_gap)
+                    internal_gaps = sum(max(0, nxt["begin"] - cur["finish"] -
+                                            max(travel, 45 if area_relation(cur["area"], nxt["area"]) == 1
+                                                else 90 if area_relation(cur["area"], nxt["area"]) == 2 else 0))
                                         for cur, nxt in zip(ordered, ordered[1:]))
-                    same_area = sum(x["area"] == job["area"] for x in appointments)
+                    relations = [area_relation(x["area"], job["area"]) for x in appointments]
+                    best_relation = min(relations, default=0)
                     workload = sum(x["finish"] - x["begin"] for x in appointments)
-                    # 先讓當天工時過少的師傅有工作，再以區域與交通空檔決定。
-                    # 以 240 分鐘作為優先補足的目標，不是硬性工作量下限。
                     underloaded = workload < 240
                     score = (
                         0 if underloaded else 1,
-                        workload if underloaded else -same_area,
-                        0 if same_area else 1 if not cross_area else 2,
+                        workload if underloaded else best_relation,
+                        best_relation,
                         internal_gaps,
                         d,
                         begin,
