@@ -18,7 +18,7 @@ st.caption("鄰近區域排班：水林／北港／新港可同日安排，優�
 files = st.file_uploader("一次匯入多個客戶 Excel（.xlsx）或 CSV", type=["xlsx", "csv"], accept_multiple_files=True)
 month = st.date_input("排程月份", date(2026, 11, 1))
 buffer = st.number_input("兩案間交通緩衝（分鐘）", min_value=0, max_value=180, value=30, step=5)
-max_jobs = st.number_input("每位師傅每日最多案數", min_value=1, max_value=12, value=6)
+max_jobs = st.number_input("每位師傅每日最多案數", min_value=1, max_value=10, value=10)
 leave = {}
 cols = st.columns(4)
 for i, tech in enumerate("ABCD"):
