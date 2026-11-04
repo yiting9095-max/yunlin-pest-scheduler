@@ -48,11 +48,11 @@ def show_calendar(df, days_off, travel, limit):
     st.subheader("每週排班行事曆")
     if df.empty:
         st.info("目前沒有已排工作")
-        return
+        return df, []
     dates = pd.to_datetime(df["日期"], errors="coerce").dropna()
     if dates.empty:
         st.warning("日期無法解析")
-        return
+        return df, []
     monday = dates.min().date() - timedelta(days=dates.min().weekday())
     weeks = sorted({(d.date() - timedelta(days=d.weekday())) for d in dates})
     selected = st.selectbox("選擇週次", weeks, format_func=lambda d: f"{d:%Y/%m/%d} ～ {(d+timedelta(days=4)):%m/%d}")
@@ -78,7 +78,7 @@ def show_calendar(df, days_off, travel, limit):
             else:
                 st.dataframe(subset.sort_values(["日期", "開始"]), use_container_width=True, hide_index=True)
     st.subheader("手動修改排班")
-    st.caption("可修改日期、師傅、開始／結束時間；修改後先檢查衝突，再下載。更動不會自動寫回客戶原始檔。")
+    st.caption("可修改日期、師傅、開始／結束時間；修改後自動檢查衝突，無衝突時自動儲存到歷史月份。")
     edited = st.data_editor(df[FIELDS].copy(), num_rows="fixed", use_container_width=True, hide_index=True, key="calendar_editor")
     issues = validate_schedule(edited, days_off, travel, limit)
     if issues:
@@ -89,4 +89,6 @@ def show_calendar(df, days_off, travel, limit):
             st.caption("僅顯示前 50 項")
     else:
         st.success("未發現基本日期、休假、工時與交通緩衝衝突；仍須人工核對客戶限制及實際路程")
-        st.download_button("下載手動調整後 CSV", edited.to_csv(index=False).encode("utf-8-sig"), file_name="11月手動調整排班.csv", mime="text/csv")
+        st.download_button("下載手動調整後 CSV", edited.to_csv(index=False).encode("utf-8-sig"), file_name="手動調整排班.csv", mime="text/csv")
+    return edited, issues
+
