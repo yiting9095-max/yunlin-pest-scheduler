@@ -14,7 +14,7 @@ if user["role"] == "tech":
     st.stop()
 st.title("耘箖環衛｜智慧排班")
 st.caption("第一階段試作：施工工時、指定星期、師傅休假、交通緩衝。請人工確認交通路線及客戶限制。")
-file = st.file_uploader("匯入客戶 Excel（.xlsx）或 CSV（資料只在本次執行環境處理）", type=["xlsx", "csv"])
+files = st.file_uploader("一次匯入多個客戶 Excel（.xlsx）或 CSV", type=["xlsx", "csv"], accept_multiple_files=True)
 month = st.date_input("排程月份", date(2026, 11, 1))
 buffer = st.number_input("兩案間交通緩衝（分鐘）", min_value=0, max_value=180, value=30, step=5)
 max_jobs = st.number_input("每位師傅每日最多案數", min_value=1, max_value=12, value=6)
@@ -106,13 +106,29 @@ def allocate(df, start, travel, limit, days_off):
             scheduled.append({"日期": d.isoformat(), "師傅": tech, "開始": f"{begin//60:02d}:{begin%60:02d}", "結束": f"{finish//60:02d}:{finish%60:02d}", "區域": area, "店家": name, "第幾次": visit + 1})
     return pd.DataFrame(scheduled), pd.DataFrame(pending)
 
-if file:
-    try:
-        df = (pd.read_excel(file, dtype=str, engine="openpyxl") if file.name.lower().endswith(".xlsx") else pd.read_csv(file, dtype=str, encoding="utf-8-sig")).fillna("")
-        df.columns = df.columns.astype(str).str.strip()
-    except Exception as exc:
-        st.error(f"檔案無法讀取：{exc}")
+if files:
+    frames = []
+    for uploaded in files:
+        try:
+            frame = (pd.read_excel(uploaded, dtype=str, engine='openpyxl') if uploaded.name.lower().endswith('.xlsx') else pd.read_csv(uploaded, dtype=str, encoding='utf-8-sig')).fillna('')
+            frame.columns = frame.columns.astype(str).str.strip()
+            frames.append((uploaded.name, frame))
+        except Exception as exc:
+            st.error(f'{uploaded.name} 無法讀取：{exc}')
+    required = {'客戶／案場', '區域', '施工頻率', '預估工時(分鐘)'}
+    valid = []
+    for filename, frame in frames:
+        missing_cols = required - set(frame.columns)
+        if missing_cols:
+            st.warning(f'{filename} 缺少欄位：{chr(12289).join(sorted(missing_cols))}；已略過')
+        else:
+            valid.append(frame)
+            st.success(f'{filename}：讀取 {len(frame)} 筆')
+    if not valid:
+        st.error('沒有符合必要欄位的檔案，請檢查 Excel 第一個工作表。')
         st.stop()
+    df = pd.concat(valid, ignore_index=True)
+    st.caption(f'已合併 {len(valid)} 個檔案，共 {len(df)} 筆。請留意重複資料不會自動去除。')
     required = {"客戶／案場", "區域", "施工頻率", "預估工時(分鐘)"}
     if missing := required - set(df.columns):
         st.error("缺少必要欄位：" + "、".join(sorted(missing)))
