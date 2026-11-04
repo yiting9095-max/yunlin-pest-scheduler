@@ -14,7 +14,7 @@ if user["role"] == "tech":
     st.info("師傅帳號權限已建立，但尚未接入共享資料庫。管理員匯入的班表目前不會同步到師傅帳號，正式使用前須完成資料同步及權限測試。")
     st.stop()
 st.title("耘箖環衛｜智慧排班")
-st.caption("第一階段試作：施工工時、指定星期、師傅休假、交通緩衝。請人工確認交通路線及客戶限制。")
+st.caption("效率優先排滿模式：同區域集中、填補空檔、保留午休與交通緩衝。請人工確認交通路線及客戶限制。")
 files = st.file_uploader("一次匯入多個客戶 Excel（.xlsx）或 CSV", type=["xlsx", "csv"], accept_multiple_files=True)
 month = st.date_input("排程月份", date(2026, 11, 1))
 buffer = st.number_input("兩案間交通緩衝（分鐘）", min_value=0, max_value=180, value=30, step=5)
@@ -24,7 +24,7 @@ cols = st.columns(4)
 for i, tech in enumerate("ABCD"):
     raw = cols[i].text_input(f"{tech} 師傅休假日", placeholder="2026-11-12,2026-11-20")
     leave[tech] = {x.strip() for x in raw.split(",") if x.strip()}
-st.info("週一至週五 08:00–17:00；午休彈性安排，不固定鎖定時段。未能排入的案件不會消失。")
+st.info("效率優先排滿：週一至週五 08:00–17:00，11:00–14:30 間保留至少 30 分鐘彈性午休；同區域優先，未能排入的案件列入待排。")
 
 def allowed_days(value):
     text = str(value).strip()
@@ -49,22 +49,26 @@ def frequency(value):
     return 0
 
 def allocate(df, start, travel, limit, days_off):
+    """效率優先：同區域集中、優先填滿既有工作日，保留午休及交通緩衝。"""
     end = monthrange(start.year, start.month)[1]
-    dates = [date(start.year, start.month, d) for d in range(1, end + 1) if date(start.year, start.month, d).weekday() < 5]
+    dates = [date(start.year, start.month, d) for d in range(1, end + 1)
+             if date(start.year, start.month, d).weekday() < 5]
     occupied = {(d, t): [] for d in dates for t in "ABCD"}
-    regions = {}
     scheduled, pending = [], []
-    for _, row in df.iterrows():
+    jobs = []
+    for order, (_, row) in enumerate(df.iterrows()):
         name = str(row.get("客戶／案場", "")).strip()
-        if not name: continue
+        if not name:
+            continue
         count = frequency(row.get("施工頻率", ""))
         if count == 0:
             pending.append({"店家": name, "原因": "施工週期需人工確認"})
             continue
         try:
             duration = int(float(row.get("預估工時(分鐘)", 60) or 60))
-            if duration <= 0: raise ValueError
-        except ValueError:
+            if duration <= 0:
+                raise ValueError
+        except (ValueError, TypeError):
             pending.append({"店家": name, "原因": "施工工時無效"})
             continue
         area = str(row.get("區域", "")).strip()
@@ -75,36 +79,95 @@ def allocate(df, start, travel, limit, days_off):
         for visit in range(count):
             earliest = 1 + visit * (end // count)
             latest = end if visit == count - 1 else (visit + 1) * (end // count) + 5
-            candidates = []
-            for d in dates:
-                if not earliest <= d.day <= latest or d.weekday() not in permitted: continue
-                for tech in techs:
-                    if d.isoformat() in days_off[tech]: continue
-                    appointments = occupied[(d, tech)]
-                    if len(appointments) >= limit: continue
-                    region = regions.get((d, tech))
-                    if region and region != area: continue
-                    slots = [pref] if pref is not None else list(range(480, 1021, 15))
-                    for begin in slots:
-                        finish = begin + duration
-                        if begin < 480 or finish > 1020: continue
-                        if any(not (finish + travel <= a or begin >= b + travel) for a, b in appointments): continue
-                        candidates.append((len(appointments), d, tech, begin, finish))
-                        break
-            if not candidates:
-                pending.append({"店家": name, "第幾次": visit + 1, "原因": "指定星期／時間、工時、休假或容量衝突"})
+            jobs.append({
+                "name": name, "area": area, "duration": duration,
+                "pref": pref, "permitted": permitted, "techs": techs,
+                "visit": visit + 1, "earliest": earliest, "latest": latest,
+                "order": order,
+            })
+
+    def lunch_possible(intervals):
+        """11:00–14:30 之間必須留有連續 30 分鐘午休。"""
+        busy = sorted(intervals)
+        cursor = 660
+        for begin, finish in busy:
+            if finish <= 660 or begin >= 870:
                 continue
-            def rest_score(item):
-                _, d, tech, begin, finish = item
-                jobs = occupied[(d, tech)]
-                intervals = sorted(jobs + [(begin, finish)])
-                gaps = [b[0] - a[1] for a, b in zip(intervals, intervals[1:])]
-                rest_gap = max(gaps, default=0)
-                return (0 if rest_gap >= 60 else 1 if rest_gap >= 30 else 2, len(jobs), d, begin)
-            _, d, tech, begin, finish = min(candidates, key=rest_score)
-            occupied[(d, tech)].append((begin, finish))
-            regions[(d, tech)] = area
-            scheduled.append({"日期": d.isoformat(), "師傅": tech, "開始": f"{begin//60:02d}:{begin%60:02d}", "結束": f"{finish//60:02d}:{finish%60:02d}", "區域": area, "店家": name, "第幾次": visit + 1})
+            if max(660, begin) - cursor >= 30:
+                return True
+            cursor = max(cursor, min(finish, 870))
+        return 870 - cursor >= 30
+
+    def available_slots(appointments, duration, pref):
+        slots = [pref] if pref is not None else range(480, 1021 - duration, 15)
+        for begin in slots:
+            finish = begin + duration
+            if begin < 480 or finish > 1020:
+                continue
+            if any(not (finish + travel <= item["begin"] or
+                        begin >= item["finish"] + travel) for item in appointments):
+                continue
+            if not lunch_possible([(x["begin"], x["finish"]) for x in appointments] +
+                                  [(begin, finish)]):
+                continue
+            yield begin, finish
+
+    # 先安排受限較多的工作，降低指定時段及指定師傅的漏排率。
+    jobs.sort(key=lambda j: (
+        j["pref"] is None,
+        len(j["techs"]),
+        len(j["permitted"]),
+        j["latest"] - j["earliest"],
+        -j["duration"],
+        j["order"],
+        j["visit"],
+    ))
+    for job in jobs:
+        candidates = []
+        for d in dates:
+            if not job["earliest"] <= d.day <= job["latest"] or d.weekday() not in job["permitted"]:
+                continue
+            for tech in job["techs"]:
+                if d.isoformat() in days_off[tech]:
+                    continue
+                appointments = occupied[(d, tech)]
+                if len(appointments) >= limit:
+                    continue
+                areas = {x["area"] for x in appointments if x["area"]}
+                # 同一天以同區域為主；不同區域缺乏實際路程資料，不強行混排。
+                if areas and job["area"] and job["area"] not in areas:
+                    continue
+                for begin, finish in available_slots(appointments, job["duration"], job["pref"]):
+                    ordered = sorted(appointments + [{"begin": begin, "finish": finish}],
+                                     key=lambda x: x["begin"])
+                    internal_gaps = sum(max(0, nxt["begin"] - cur["finish"] - travel)
+                                        for cur, nxt in zip(ordered, ordered[1:]))
+                    # 優先同區域、已經有工作的師傅／日期，減少空檔及跨區移動。
+                    same_area = sum(x["area"] == job["area"] for x in appointments)
+                    score = (
+                        0 if same_area else 1 if appointments else 2,
+                        internal_gaps,
+                        -sum(x["finish"] - x["begin"] for x in appointments),
+                        d,
+                        begin,
+                        tech,
+                    )
+                    candidates.append((score, d, tech, begin, finish))
+        if not candidates:
+            pending.append({"店家": job["name"], "第幾次": job["visit"],
+                            "原因": "指定星期／時間、工時、午休、交通、區域、休假或容量衝突"})
+            continue
+        _, d, tech, begin, finish = min(candidates, key=lambda item: item[0])
+        occupied[(d, tech)].append({
+            "begin": begin, "finish": finish, "area": job["area"]
+        })
+        scheduled.append({
+            "日期": d.isoformat(), "師傅": tech,
+            "開始": f"{begin//60:02d}:{begin%60:02d}",
+            "結束": f"{finish//60:02d}:{finish%60:02d}",
+            "區域": job["area"], "店家": job["name"], "第幾次": job["visit"]
+        })
+    scheduled.sort(key=lambda x: (x["日期"], x["師傅"], x["開始"]))
     return pd.DataFrame(scheduled), pd.DataFrame(pending)
 
 month_key = month.strftime("%Y-%m")
