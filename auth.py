@@ -1,3 +1,5 @@
+import os
+import json
 import hashlib
 import hmac
 import streamlit as st
@@ -13,11 +15,19 @@ def verify_password(password, encoded):
         return False
 
 def login():
-    try:
-        users = st.secrets["users"]
-    except (KeyError, FileNotFoundError):
-        st.error("尚未設定登入帳號。請在部署平台 Secrets 設定 [users]。")
-        st.stop()
+    raw = os.environ.get("SCHEDULER_USERS_JSON", "")
+    if raw:
+        try:
+            users = json.loads(raw)
+        except json.JSONDecodeError:
+            st.error("SCHEDULER_USERS_JSON 不是有效的 JSON，請檢查 Render Environment 設定。")
+            st.stop()
+    else:
+        try:
+            users = st.secrets["users"]
+        except (KeyError, FileNotFoundError):
+            st.error("尚未設定登入帳號。請在 Render → Environment 設定 SCHEDULER_USERS_JSON。")
+            st.stop()
     username = st.session_state.get("user_id")
     if username not in users:
         st.title("耘箖環衛｜登入")
