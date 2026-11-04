@@ -3,6 +3,7 @@ from calendar import monthrange
 import io
 import pandas as pd
 import streamlit as st
+from calendar_view import show_calendar
 
 st.set_page_config(page_title="耘箖環衛｜智慧排班", layout="wide")
 st.title("耘箖環衛｜智慧排班")
@@ -103,8 +104,8 @@ if file:
         st.error("缺少必要欄位：" + "、".join(sorted(missing)))
         st.stop()
     st.write(f"匯入 {len(df)} 筆資料")
-    if st.button("產生試排班", type="primary"):
-        scheduled, pending = allocate(df, month, buffer, max_jobs, leave)
+    if st.button("產生試排班", type="primary"):\n        st.session_state.pop("calendar_editor", None)\n        st.session_state["schedule_result"] = allocate(df, month, buffer, max_jobs, leave)\n    if "schedule_result" in st.session_state:
+        scheduled, pending = st.session_state["schedule_result"]
         st.subheader(f"已排：{len(scheduled)} 趟")
         st.dataframe(scheduled, use_container_width=True)
         st.subheader(f"待確認／待排：{len(pending)} 趟")
@@ -114,3 +115,4 @@ if file:
             scheduled.to_excel(writer, sheet_name="排程明細", index=False)
             pending.to_excel(writer, sheet_name="待排清單", index=False)
         st.download_button("下載試排 Excel", output.getvalue(), "排班試排.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+\n        show_calendar(scheduled, leave, buffer, max_jobs)\n
