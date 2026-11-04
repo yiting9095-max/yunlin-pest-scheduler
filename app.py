@@ -370,6 +370,11 @@ if files:
     if not recurring.empty:
         first_months = {r["customer_key"]: (r.get("details") or {}).get("_首次排班月份") for r in saved_customers}
         df["_首次排班月份"] = df.apply(lambda r: first_months.get(customer_key(r)) or month_key, axis=1)
+        completed_dates = {r["customer_key"]: r.get("last_completed") for r in saved_customers}
+        if "上次施工日期" not in df.columns:
+            df["上次施工日期"] = ""
+        df["上次施工日期"] = df.apply(
+            lambda r: completed_dates.get(customer_key(r)) or r.get("上次施工日期", ""), axis=1)
     if due:
         keys = {customer_key(r) for _, r in df.iterrows()}
         extra = [r for r in due if customer_key(r) not in keys]
