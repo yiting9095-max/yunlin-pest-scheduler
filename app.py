@@ -5,7 +5,7 @@ import pandas as pd
 import streamlit as st
 from calendar_view import show_calendar
 from auth import login
-from schedule_store import configured, load_month, save_month
+from schedule_store import configured, load_month, save_month, list_months
 
 st.set_page_config(page_title="耘箖環衛｜智慧排班", layout="wide")
 user = login()
@@ -16,7 +16,35 @@ if user["role"] == "tech":
 st.title("耘箖環衛｜智慧排班")
 st.caption("鄰近區域排班：水林／北港／新港可同日安排，優先補足低工時師傅。鄰近區域暫留至少 45 分鐘、其他跨區至少 90 分鐘，請依實際地址核對。")
 files = st.file_uploader("一次匯入多個客戶 Excel（.xlsx）或 CSV", type=["xlsx", "csv"], accept_multiple_files=True)
-month = st.date_input("排程月份", date(2026, 11, 1))
+if "selected_month_date" not in st.session_state:
+    st.session_state["selected_month_date"] = date(2026, 11, 1)
+
+# Streamlit sidebar can be moved to the right with CSS; records remain in Supabase.
+st.markdown("""<style>
+section[data-testid="stSidebar"] {left: auto !important; right: 0 !important;}
+section[data-testid="stSidebar"] > div {border-left: 1px solid #e5e7eb;}
+</style>""", unsafe_allow_html=True)
+with st.sidebar:
+    st.header("📚 排班紀錄")
+    st.caption("已儲存月份，可直接點選查看，不必下載 Excel。")
+    if configured():
+        try:
+            history = list_months()
+            if history:
+                for entry in history:
+                    saved_month = entry["month"]
+                    if st.button("📅 " + saved_month, key="history_" + saved_month, use_container_width=True):
+                        st.session_state["selected_month_date"] = date.fromisoformat(saved_month + "-01")
+                        st.rerun()
+            else:
+                st.info("尚無已儲存的排班紀錄。")
+        except Exception as exc:
+            st.warning("讀取排班紀錄失敗：" + str(exc))
+    else:
+        st.info("請先完成 Supabase 連線，才能保留排班紀錄。")
+    st.caption("目前每個月份保留最新一份班表；重新試排會覆蓋該月舊版。")
+
+month = st.date_input("排程月份", key="selected_month_date")
 buffer = st.number_input("兩案間交通緩衝（分鐘）", min_value=0, max_value=180, value=30, step=5)
 max_jobs = st.number_input("每位師傅每日最多案數", min_value=1, max_value=10, value=10)
 leave = {}
