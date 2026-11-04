@@ -5,6 +5,7 @@ import pandas as pd
 import streamlit as st
 from calendar_view import show_calendar
 from auth import login
+from schedule_store import configured, load_month, save_month
 
 st.set_page_config(page_title="耘箖環衛｜智慧排班", layout="wide")
 user = login()
@@ -106,6 +107,21 @@ def allocate(df, start, travel, limit, days_off):
             scheduled.append({"日期": d.isoformat(), "師傅": tech, "開始": f"{begin//60:02d}:{begin%60:02d}", "結束": f"{finish//60:02d}:{finish%60:02d}", "區域": area, "店家": name, "第幾次": visit + 1})
     return pd.DataFrame(scheduled), pd.DataFrame(pending)
 
+month_key = month.strftime("%Y-%m")
+if st.session_state.get("active_month") != month_key:
+    st.session_state["active_month"] = month_key
+    st.session_state.pop("calendar_editor", None)
+    st.session_state.pop("schedule_result", None)
+    if configured():
+        try:
+            old = load_month(month_key)
+            if old is not None:
+                st.session_state["schedule_result"] = (pd.DataFrame(old["scheduled"]), pd.DataFrame(old["pending"]))
+                st.success("已載入歷史月份：" + month_key)
+        except Exception as exc:
+            st.error(f"讀取歷史班表失敗：{exc}")
+if not configured():
+    st.warning("尚未連接 Supabase；目前班表不會永久保存。")
 if files:
     frames = []
     for uploaded in files:
@@ -136,8 +152,17 @@ if files:
     st.write(f"匯入 {len(df)} 筆資料")
     if st.button("產生試排班", type="primary"):
         st.session_state.pop("calendar_editor", None)
-        st.session_state["schedule_result"] = allocate(df, month, buffer, max_jobs, leave)
-    if "schedule_result" in st.session_state:
+        result = allocate(df, month, buffer, max_jobs, leave)
+        if configured():
+            try:
+                save_month(month_key, result[0], result[1])
+                st.session_state["schedule_result"] = result
+                st.success("已自動儲存 " + month_key)
+            except Exception as exc:
+                st.error(f"資料庫儲存失敗：{exc}")
+        else:
+            st.session_state["schedule_result"] = result
+if "schedule_result" in st.session_state:
         scheduled, pending = st.session_state["schedule_result"]
         st.subheader("🔎 搜尋店家排班")
         search_shop = st.text_input("輸入店家名稱（可輸入部分名稱）", key="shop_search", placeholder="例如：全聯")
@@ -164,4 +189,15 @@ if files:
             pending.to_excel(writer, sheet_name="待排清單", index=False)
         st.download_button("下載試排 Excel", output.getvalue(), "排班試排.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
-        show_calendar(scheduled, leave, buffer, max_jobs)
+        edited, issues = show_calendar(scheduled, leave, buffer, max_jobs)
+        if not issues and not edited.reset_index(drop=True).equals(scheduled.reindex(columns=edited.columns).reset_index(drop=True)):
+            if configured():
+                try:
+                    save_month(month_key, edited, pending)
+                    st.session_state["schedule_result"] = (edited.copy(), pending)
+                    st.success("手動調整已自動儲存")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"自動儲存失敗：{exc}")
+            else:
+                st.warning("尚未設定資料庫，修改無法永久保存。")
