@@ -90,8 +90,16 @@ def cycle_months(value):
     return 0
 
 def parse_date(value):
-    try: return pd.to_datetime(value, errors="raise").date()
-    except (ValueError, TypeError, OverflowError): return None
+    """空白、NaT、nan 或無效日期一律視為未填，避免傳入 Supabase date 欄位。"""
+    if value is None or pd.isna(value):
+        return None
+    if str(value).strip().lower() in ("", "nat", "nan", "none", "null"):
+        return None
+    try:
+        parsed = pd.to_datetime(value, errors="coerce")
+        return None if pd.isna(parsed) else parsed.date()
+    except (ValueError, TypeError, OverflowError):
+        return None
 
 def elapsed_months(a, b):
     return (b.year - a.year) * 12 + b.month - a.month
@@ -422,7 +430,7 @@ if files:
                 details["_首次排班月份"] = (previous.get("details") or {}).get("_首次排班月份") or month_key
                 imported_last = parse_date(customer.get("上次施工日期", ""))
                 records.append({"customer_key": key, "details": details,
-                                "last_completed": previous.get("last_completed") or (imported_last.isoformat() if imported_last else None)})
+                                "last_completed": (parse_date(previous.get("last_completed")) or imported_last).isoformat() if (parse_date(previous.get("last_completed")) or imported_last) else None})
             if records:
                 upsert_customers(records)
                 st.success(f"已永久保存／更新 {len(records)} 家客戶；下次不用上傳 Excel。")
