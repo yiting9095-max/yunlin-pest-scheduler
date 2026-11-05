@@ -4,15 +4,9 @@ import io
 import pandas as pd
 import streamlit as st
 from calendar_view import show_calendar
-from auth import login
 from schedule_store import configured, load_month, save_month, list_months, load_customers, upsert_customers, mark_completed
 
 st.set_page_config(page_title="耘箖環衛｜智慧排班", layout="wide")
-user = login()
-if user["role"] == "tech":
-    st.title("耘箖環衛｜" + user["technician"] + " 師傅行程")
-    st.info("師傅帳號權限已建立，但尚未接入共享資料庫。管理員匯入的班表目前不會同步到師傅帳號，正式使用前須完成資料同步及權限測試。")
-    st.stop()
 st.title("耘箖環衛｜智慧排班")
 st.caption("鄰近區域排班：水林／北港／新港可同日安排，優先補足低工時師傅。鄰近區域暫留至少 45 分鐘、其他跨區至少 90 分鐘，請依實際地址核對。")
 files = st.file_uploader("一次匯入多個客戶 Excel（.xlsx）或 CSV", type=["xlsx", "csv"], accept_multiple_files=True)
