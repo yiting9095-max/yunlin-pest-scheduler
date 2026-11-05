@@ -348,6 +348,52 @@ with st.sidebar:
     if due: st.write("、".join(str(x.get("客戶／案場", "")) for x in due[:20]))
     if missing_dates: st.info(f"{len(missing_dates)} 家尚未確認首次完工；不會擅自推進施工週期")
 
+st.subheader("🏢 永久客戶資料庫")
+st.caption("第一次匯入 Excel 後，按「儲存客戶到資料庫」。以後直接選「已儲存客戶」排班，不用重新上傳。")
+if not configured():
+    st.warning("永久客戶資料庫需要 Supabase 連線。")
+elif not saved_customers:
+    st.info("資料庫尚無客戶。先上傳 Excel，再按儲存客戶。")
+else:
+    st.success(f"資料庫已有 {len(saved_customers)} 家客戶")
+    with st.expander("查看及修改客戶資料"):
+        keyword = st.text_input("搜尋客戶名稱", key="customer_search")
+        matching = [r for r in saved_customers if keyword.strip() in r["customer_key"]]
+        if matching:
+            chosen = st.selectbox("選擇客戶", [r["customer_key"] for r in matching], key="customer_edit_key")
+            selected_record = next(r for r in matching if r["customer_key"] == chosen)
+            original = dict(selected_record.get("details") or {})
+            editable_fields = ["客戶／案場", "區域", "施工頻率", "預估工時(分鐘)", "可施工星期", "建議施工時間", "指定防治師"]
+            with st.form("customer_edit_form"):
+                changes = {}
+                for field in editable_fields:
+                    changes[field] = st.text_input(field, value=str(original.get(field, "")))
+                save_changes = st.form_submit_button("儲存客戶修改")
+            if save_changes:
+                if not changes["客戶／案場"].strip() or not changes["施工頻率"].strip():
+                    st.error("客戶名稱及施工頻率不可空白")
+                else:
+                    original.update(changes)
+                    try:
+                        upsert_customers([{"customer_key": chosen, "details": original,
+                                          "last_completed": selected_record.get("last_completed")}])
+                        st.success("客戶資料已更新")
+                        st.rerun()
+                    except Exception as exc:
+                        st.error("更新失敗：" + str(exc))
+
+source = st.radio("本次排班資料來源", ["已儲存客戶（不用上傳）", "本次上傳的 Excel"],
+                  horizontal=True, index=0 if saved_customers else 1)
+stored_df = pd.DataFrame([dict(r.get("details") or {}) for r in saved_customers]) if saved_customers else pd.DataFrame()
+if not stored_df.empty:
+    completed_lookup = {r["customer_key"]: r.get("last_completed") for r in saved_customers}
+    if "上次施工日期" not in stored_df.columns:
+        stored_df["上次施工日期"] = ""
+    stored_df["上次施工日期"] = stored_df.apply(
+        lambda r: completed_lookup.get(customer_key(r)) or r.get("上次施工日期", ""), axis=1)
+    if "_首次排班月份" not in stored_df.columns:
+        stored_df["_首次排班月份"] = month_key
+
 if files:
     frames = []
     for uploaded in files:
@@ -370,32 +416,27 @@ if files:
         st.error('沒有符合必要欄位的檔案，請檢查 Excel 第一個工作表。')
         st.stop()
     df = pd.concat(valid, ignore_index=True)
-    recurring = df[df["施工頻率"].map(cycle_months).gt(0)]
-    if configured() and not recurring.empty:
+    if configured() and st.button("💾 儲存這批 Excel 客戶到永久資料庫"):
         try:
-            existing = {r["customer_key"]: r for r in saved_customers}
+            previous_records = {r["customer_key"]: r for r in saved_customers}
             records = []
-            for _, customer in recurring.iterrows():
+            for _, customer in df.iterrows():
                 key = customer_key(customer)
                 if not key: continue
-                last = parse_date(customer.get("上次施工日期", ""))
-                previous = existing.get(key, {})
+                previous = previous_records.get(key, {})
                 details = {str(k): str(v) for k, v in customer.items()}
                 details["_首次排班月份"] = (previous.get("details") or {}).get("_首次排班月份") or month_key
+                imported_last = parse_date(customer.get("上次施工日期", ""))
                 records.append({"customer_key": key, "details": details,
-                                "last_completed": previous.get("last_completed") or (last.isoformat() if last else None)})
-            upsert_customers(records)
-            st.success(f"已保存 {len(records)} 家跨月客戶")
+                                "last_completed": previous.get("last_completed") or (imported_last.isoformat() if imported_last else None)})
+            if records:
+                upsert_customers(records)
+                st.success(f"已永久保存／更新 {len(records)} 家客戶；下次不用上傳 Excel。")
+                st.rerun()
+            else:
+                st.warning("Excel 沒有可儲存的客戶")
         except Exception as exc:
-            st.error("跨月客戶保存失敗：" + str(exc))
-    if not recurring.empty:
-        first_months = {r["customer_key"]: (r.get("details") or {}).get("_首次排班月份") for r in saved_customers}
-        df["_首次排班月份"] = df.apply(lambda r: first_months.get(customer_key(r)) or month_key, axis=1)
-        completed_dates = {r["customer_key"]: r.get("last_completed") for r in saved_customers}
-        if "上次施工日期" not in df.columns:
-            df["上次施工日期"] = ""
-        df["上次施工日期"] = df.apply(
-            lambda r: completed_dates.get(customer_key(r)) or r.get("上次施工日期", ""), axis=1)
+            st.error("客戶資料儲存失敗：" + str(exc))
     if due and not monthly_only:
         keys = {customer_key(r) for _, r in df.iterrows()}
         extra = [r for r in due if customer_key(r) not in keys]
@@ -415,6 +456,9 @@ if files:
         df_for_schedule = monthly_df
     else:
         df_for_schedule = df
+    if source == "已儲存客戶（不用上傳）" and not stored_df.empty:
+        st.info("本次選擇使用永久資料庫，Excel 不會取代已儲存的客戶清單。")
+        df_for_schedule = stored_df.loc[stored_df["施工頻率"].map(frequency).gt(0)].copy() if monthly_only else stored_df.copy()
     if st.button("產生試排班", type="primary"):
         st.session_state.pop("calendar_editor", None)
         result = allocate(df_for_schedule, month, buffer, max_jobs, leave)
@@ -427,7 +471,19 @@ if files:
                 st.error(f"資料庫儲存失敗：{exc}")
         else:
             st.session_state["schedule_result"] = result
-if not files and due and not monthly_only:
+if not files and source == "已儲存客戶（不用上傳）" and not stored_df.empty:
+    stored_schedule_df = stored_df.loc[stored_df["施工頻率"].map(frequency).gt(0)].copy() if monthly_only else stored_df.copy()
+    st.info(f"本次從永久資料庫讀取 {len(stored_schedule_df)} 家符合條件的客戶，無須上傳 Excel。")
+    if st.button("使用永久客戶資料庫產生試排班", type="primary"):
+        result = allocate(stored_schedule_df, month, buffer, max_jobs, leave)
+        try:
+            save_month(month_key, result[0], result[1])
+            st.session_state["schedule_result"] = result
+            st.success("已儲存本月班表；注意：本操作會覆蓋該月舊班表。")
+        except Exception as exc:
+            st.error("儲存失敗：" + str(exc))
+
+if not files and due and not monthly_only and source != "已儲存客戶（不用上傳）":
     st.info(f"本月有 {len(due)} 家跨月客戶，無須重新上傳 Excel。")
     if st.button("產生跨月客戶試排班"):
         result = allocate(pd.DataFrame(due), month, buffer, max_jobs, leave)
