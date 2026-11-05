@@ -47,6 +47,7 @@ with st.sidebar:
 month = st.date_input("排程月份", key="selected_month_date")
 buffer = st.number_input("兩案間交通緩衝（分鐘）", min_value=0, max_value=180, value=30, step=5)
 max_jobs = st.number_input("每位師傅每日最多案數", min_value=1, max_value=10, value=10)
+monthly_only = st.checkbox("本次只排每月固定客戶（暫不安排跨月客戶）", value=True)
 leave = {}
 cols = st.columns(4)
 for i, tech in enumerate("ABCD"):
@@ -395,7 +396,7 @@ if files:
             df["上次施工日期"] = ""
         df["上次施工日期"] = df.apply(
             lambda r: completed_dates.get(customer_key(r)) or r.get("上次施工日期", ""), axis=1)
-    if due:
+    if due and not monthly_only:
         keys = {customer_key(r) for _, r in df.iterrows()}
         extra = [r for r in due if customer_key(r) not in keys]
         if extra:
@@ -407,9 +408,16 @@ if files:
         st.error("缺少必要欄位：" + "、".join(sorted(missing)))
         st.stop()
     st.write(f"匯入 {len(df)} 筆資料")
+    if monthly_only:
+        monthly_mask = df["施工頻率"].map(frequency).gt(0)
+        monthly_df = df.loc[monthly_mask].copy()
+        st.info(f"本次只排每月固定客戶：{len(monthly_df)} 家；暫不安排其他 {len(df) - len(monthly_df)} 家（不列入待排）。")
+        df_for_schedule = monthly_df
+    else:
+        df_for_schedule = df
     if st.button("產生試排班", type="primary"):
         st.session_state.pop("calendar_editor", None)
-        result = allocate(df, month, buffer, max_jobs, leave)
+        result = allocate(df_for_schedule, month, buffer, max_jobs, leave)
         if configured():
             try:
                 save_month(month_key, result[0], result[1])
@@ -419,7 +427,7 @@ if files:
                 st.error(f"資料庫儲存失敗：{exc}")
         else:
             st.session_state["schedule_result"] = result
-if not files and due:
+if not files and due and not monthly_only:
     st.info(f"本月有 {len(due)} 家跨月客戶，無須重新上傳 Excel。")
     if st.button("產生跨月客戶試排班"):
         result = allocate(pd.DataFrame(due), month, buffer, max_jobs, leave)
