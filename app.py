@@ -303,6 +303,24 @@ def allocate(df, start, travel, limit, days_off):
     scheduled.sort(key=lambda x: (x["日期"], x["師傅"], x["開始"]))
     return pd.DataFrame(scheduled), pd.DataFrame(pending)
 
+def normalize_shop_search(value):
+    """店家搜尋忽略全半形、空白、常見標點差異。"""
+    import unicodedata
+    normalized = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    return "".join(ch for ch in normalized if not ch.isspace() and ch not in "／/-_.,，。()（）·•")
+
+
+def find_shop_rows(frame, keyword):
+    if frame is None or frame.empty or "店家" not in frame.columns:
+        return pd.DataFrame()
+    target = normalize_shop_search(keyword)
+    if not target:
+        return frame.iloc[0:0].copy()
+    matched = frame["店家"].fillna("").astype(str).map(
+        lambda name: target in normalize_shop_search(name))
+    return frame.loc[matched].copy()
+
+
 month_key = month.strftime("%Y-%m")
 if st.session_state.get("active_month") != month_key:
     st.session_state["active_month"] = month_key
@@ -552,19 +570,56 @@ if "schedule_result" in st.session_state:
         scheduled, pending = st.session_state["schedule_result"]
         st.subheader("🔎 搜尋店家排班")
         search_shop = st.text_input("輸入店家名稱（可輸入部分名稱）", key="shop_search", placeholder="例如：全聯")
+        search_all_months = st.checkbox("搜尋所有已儲存月份（不限目前月份）", value=True, key="shop_search_all")
         if search_shop.strip():
             keyword = search_shop.strip()
-            found = scheduled[scheduled["店家"].astype(str).str.contains(keyword, case=False, regex=False, na=False)] if "店家" in scheduled.columns else scheduled.iloc[0:0]
-            pending_found = pending[pending["店家"].astype(str).str.contains(keyword, case=False, regex=False, na=False)] if "店家" in pending.columns else pending.iloc[0:0]
+            found = find_shop_rows(scheduled, keyword)
+            pending_found = find_shop_rows(pending, keyword)
+            if not found.empty:
+                found["排班月份"] = month_key
+            if not pending_found.empty:
+                pending_found["排班月份"] = month_key
+            searched_months = {month_key}
+            lookup_failures = []
+            if search_all_months and configured():
+                try:
+                    for entry in list_months():
+                        other_month = str(entry.get("month", ""))
+                        if not other_month or other_month in searched_months:
+                            continue
+                        searched_months.add(other_month)
+                        try:
+                            saved = load_month(other_month)
+                            if not saved:
+                                continue
+                            extra_scheduled = find_shop_rows(pd.DataFrame(saved.get("scheduled") or []), keyword)
+                            extra_pending = find_shop_rows(pd.DataFrame(saved.get("pending") or []), keyword)
+                            if not extra_scheduled.empty:
+                                extra_scheduled["排班月份"] = other_month
+                                found = pd.concat([found, extra_scheduled], ignore_index=True)
+                            if not extra_pending.empty:
+                                extra_pending["排班月份"] = other_month
+                                pending_found = pd.concat([pending_found, extra_pending], ignore_index=True)
+                        except Exception as exc:
+                            lookup_failures.append(f"{other_month}：{exc}")
+                except Exception as exc:
+                    lookup_failures.append(f"無法取得月份清單：{exc}")
             if not found.empty:
                 st.success(f"找到 {len(found)} 筆已排班紀錄")
-                display_cols = [c for c in ["店家", "日期", "開始", "結束", "師傅", "區域", "第幾次"] if c in found.columns]
-                st.dataframe(found[display_cols].sort_values(["日期", "開始"]), use_container_width=True, hide_index=True)
+                display_cols = [c for c in ["店家", "排班月份", "日期", "開始", "結束", "師傅", "區域", "第幾次"] if c in found.columns]
+                sort_cols = [c for c in ["日期", "開始"] if c in found.columns]
+                shown = found[display_cols]
+                st.dataframe(shown.sort_values(sort_cols) if sort_cols else shown, use_container_width=True, hide_index=True)
             if not pending_found.empty:
                 st.warning(f"另有 {len(pending_found)} 筆待排／待確認")
                 st.dataframe(pending_found, use_container_width=True, hide_index=True)
+            if lookup_failures:
+                st.warning(f"部分歷史月份無法查詢（{len(lookup_failures)} 個），結果可能不完整。")
             if found.empty and pending_found.empty:
-                st.info("找不到符合的店家，請嘗試縮短關鍵字，或確認是否已匯入該店家。")
+                if search_all_months and configured() and not lookup_failures:
+                    st.info(f"已查詢 {len(searched_months)} 個月份，沒有符合的店家；請嘗試縮短關鍵字。")
+                else:
+                    st.info("目前查詢範圍沒有符合的店家；請確認月份、資料庫連線或縮短關鍵字。")
         st.subheader(f"已排：{len(scheduled)} 趟")
         st.dataframe(scheduled, use_container_width=True)
         st.subheader(f"待確認／待排：{len(pending)} 趟")
