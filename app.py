@@ -197,8 +197,8 @@ with st.expander("查看排班規則與交通時間說明"):
     st.write(f"週一至週五 08:00 開始，優先 17:00 前完工；必要時可延長至 {end_of_day:%H:%M}。11:00–14:30 保留至少 30 分鐘午休。")
     st.write("同區域優先、鄰近區域可跨區；水林／北港／新港可同日安排，優先補足低工時師傅。")
     st.write("鄰近區域暫留至少 45 分鐘、其他跨區至少 90 分鐘。交通緩衝僅為估算，正式派工請核對實際地址；未排入案件列入待排。")
-    st.write("益壽國際及松川精密各案場：每次施工至少兩位師傅，兩人同時占用施工時段；無法配足人員則列入待排。")
-    st.write("松川精密同月份應做的據點必須同日集中；廠內不同樓層可接續施工，若 08:00–10:00 不足，最多延至 11:00 並提示確認。")
+    st.write("益壽國際各案場每次至少兩位師傅；松川精密所有當月據點固定同一天、全程只由同一組兩位師傅依序施工，不得拆成兩組四人。")
+    st.write("松川精密廠內各處預留 5 分鐘移動，並保留至少 30 分鐘午休。原建議 08:00–10:00，兩人施工若不足可暫排至 14:00，但超時時段須先向客戶確認；若無法同日完成則列待排。")
 
 def allowed_days(value):
     text = str(value).strip()
@@ -459,15 +459,15 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
         j["visit"],
     ))
     # 松川精密同廠區所有當月施工須原子化排在同一天。
-    # 先保留雙人施工時段，避免被其他客戶分割成不同日期。
+    # 先為同一組兩位師傅保留整段施工，避免被其他客戶分割。
     songchuan_jobs = [job for job in jobs if is_songchuan(job["name"])]
-    if len(songchuan_jobs) >= 2:
-        group_plan = plan_songchuan_day(songchuan_jobs, dates, days_off, end_minutes)
+    if songchuan_jobs:
+        group_plan = plan_songchuan_day(songchuan_jobs, dates, days_off, end_minutes, limit)
         if group_plan is None:
             for job in songchuan_jobs:
                 pending.append({"店家": job["name"], "第幾次": job["visit"],
-                                "原因": "松川須同一天且每處至少兩位師傅，無法安排完整同日班",
-                                "建議處理": "確認四位師傅的共同施工日及建議時段；不可分散日期或改成單人"})
+                                "原因": "松川所有據點須同一天、僅同一組兩位師傅，現有時段或每日案數無法全部排入",
+                                "建議處理": "確認兩位師傅共同可施工日、每日案數及客戶可否延長時段；不可拆成四人或分散日期"})
         else:
             extended = []
             for job, d, team, begin, finish in group_plan:
@@ -478,7 +478,7 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
                     "區域": job["area"], "店家": job["name"], "第幾次": job["visit"]
                 }
                 if finish > job["open_until"]:
-                    record["施工備註"] = "松川同日集中施工，超過原建議時段，請與客戶確認"
+                    record["施工備註"] = "松川同日兩人施工；超過原建議 08:00–10:00，尚須客戶確認延長時段"
                     extended.append(job["name"])
                 for tech in team:
                     occupied[(d, tech)].append({
@@ -487,10 +487,10 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
                     })
                 scheduled.append(record)
             st.info(f"松川精密已集中安排在 {group_plan[0][1]:%Y/%m/%d}："
-                    f"{len(group_plan)} 處施工，每處兩位師傅。")
+                    f"{len(group_plan)} 處施工，全程由同一組 {group_plan[0][2][0]}＋{group_plan[0][2][1]} 兩位師傅完成。")
             if extended:
-                st.warning("松川為了同日完成，部分時段超出原建議 08:00–10:00（不超過 11:00），"
-                           "請先與客戶確認：" + "、".join(extended))
+                st.warning("松川僅由兩位師傅同日完成，部分施工暫排超過客戶原建議 08:00–10:00（最晚 14:00）；"
+                           "延長時段尚未獲客戶確認，請先確認：" + "、".join(extended))
         jobs = [job for job in jobs if not is_songchuan(job["name"])]
 
     # 17:00 前優先；雙人案件必須讓兩位師傅在同一時段都有空檔。
