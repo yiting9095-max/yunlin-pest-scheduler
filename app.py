@@ -489,7 +489,7 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
             st.info(f"松川精密已集中安排在 {group_plan[0][1]:%Y/%m/%d}："
                     f"{len(group_plan)} 處施工，每處兩位師傅。")
             if extended:
-                st.warning("松川為了同日完成，部分時段超出原建議 08:00–10:00（最晚 10:40），"
+                st.warning("松川為了同日完成，部分時段超出原建議 08:00–10:00（不超過 11:00），"
                            "請先與客戶確認：" + "、".join(extended))
         jobs = [job for job in jobs if not is_songchuan(job["name"])]
 
