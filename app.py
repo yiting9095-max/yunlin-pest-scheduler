@@ -777,21 +777,30 @@ if songchuan_registry:
              "最低派工人數": (r.get("details") or {}).get("最低派工人數", "2")}
             for r in songchuan_registry
         ]), hide_index=True, use_container_width=True)
+        expected_songchuan = {
+            r["customer_key"] for r in songchuan_registry
+            if frequency((r.get("details") or {}).get("施工頻率", ""))
+            or cross_month_info(r, month, cycle_months)["是否本月應排"]
+        }
         if "schedule_result" in st.session_state:
             existing_schedule = st.session_state["schedule_result"][0]
             if not existing_schedule.empty and "店家" in existing_schedule.columns:
                 song_saved = existing_schedule[
                     existing_schedule["店家"].fillna("").astype(str).map(is_songchuan)]
-                if not song_saved.empty:
-                    dates_used = sorted(song_saved["日期"].astype(str).unique())
-                    missing_crew = ("協作師傅" not in song_saved.columns or
-                                    song_saved["協作師傅"].fillna("").astype(str).str.strip().eq("").any())
-                    if len(dates_used) > 1 or missing_crew:
-                        st.warning("目前已儲存的舊班表仍有松川分散日期或未安排雙人："
-                                   + "、".join(dates_used)
-                                   + "。請重新產生本月班表後再確認所有其他客戶的安排。")
-                    else:
-                        st.success("本月松川已排班據點集中同一天，且均有兩位師傅。")
+                actual_names = set(song_saved["店家"].astype(str)) if not song_saved.empty else set()
+                missing_songchuan = sorted(expected_songchuan - actual_names)
+                dates_used = sorted(song_saved["日期"].astype(str).unique()) if not song_saved.empty else []
+                missing_crew = (not song_saved.empty and
+                                ("協作師傅" not in song_saved.columns or
+                                 song_saved["協作師傅"].fillna("").astype(str).str.strip().eq("").any()))
+                if len(dates_used) > 1 or missing_crew or missing_songchuan:
+                    st.warning("本月已儲存的松川班表尚未符合全部同日雙人規則。"
+                               + (("分散日期：" + "、".join(dates_used) + "。") if len(dates_used) > 1 else "")
+                               + (("尚缺：" + "、".join(missing_songchuan) + "。") if missing_songchuan else "")
+                               + ("有單人施工紀錄。" if missing_crew else "")
+                               + "重新產生本月班表會覆蓋舊班表，請先確認其他客戶的安排。")
+                elif actual_names:
+                    st.success(f"本月松川已排 {len(actual_names)} 處，集中同一天且每處兩位師傅。")
 
 if missing_dates:
     with st.expander(f"跨月待確認：{len(missing_dates)} 家缺少完工／首排依據，尚未列入本月排班"):
