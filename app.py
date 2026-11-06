@@ -168,6 +168,14 @@ with month_date_col:
                           help="可選擇任何月份，例如 2026/12/01；不必先在左側找到該月份。")
 st.caption(f"目前選擇 {month:%Y 年 %m 月}。新月份不需要先建立歷史紀錄，可直接產生班表。")
 monthly_only = st.checkbox("本次只排每月固定客戶（暫不安排跨月客戶）", value=True)
+end_of_day = st.time_input(
+    "每日最晚完工時間（可超過下午 5 點）",
+    value=time(19, 0),
+    step=1800,
+    key="end_of_day",
+    help="預設 19:00；可依當日需求調整。排班和手動行事曆都會遵守此時間。"
+)
+day_end_minutes = end_of_day.hour * 60 + end_of_day.minute
 with st.expander("進階排班設定｜交通緩衝、每日案數、師傅休假"):
     settings_left, settings_right = st.columns(2)
     with settings_left:
@@ -181,7 +189,7 @@ with st.expander("進階排班設定｜交通緩衝、每日案數、師傅休�
         raw = cols[i].text_input(f"{tech} 師傅休假日", placeholder="2026-11-12,2026-11-20")
         leave[tech] = {x.strip() for x in raw.split(",") if x.strip()}
 with st.expander("查看排班規則與交通時間說明"):
-    st.write("週一至週五 08:00–17:00；11:00–14:30 保留至少 30 分鐘午休。")
+    st.write(f"週一至週五 08:00–{end_of_day:%H:%M}；11:00–14:30 保留至少 30 分鐘午休。")
     st.write("同區域優先、鄰近區域可跨區；水林／北港／新港可同日安排，優先補足低工時師傅。")
     st.write("鄰近區域暫留至少 45 分鐘、其他跨區至少 90 分鐘。交通緩衝僅為估算，正式派工請核對實際地址；未排入案件列入待排。")
 
@@ -281,7 +289,7 @@ def area_relation(left, right):
         return 1
     return 2
 
-def allocate(df, start, travel, limit, days_off):
+def allocate(df, start, travel, limit, days_off, end_minutes=1020):
     """每日低工時優先補足；同區域優先，跨區保守緩衝，保留午休。"""
     end = monthrange(start.year, start.month)[1]
     dates = [date(start.year, start.month, d) for d in range(1, end + 1)
@@ -347,10 +355,10 @@ def allocate(df, start, travel, limit, days_off):
         return 870 - cursor >= 30
 
     def available_slots(appointments, duration, pref):
-        slots = [pref] if pref is not None else range(480, 1021 - duration, 15)
+        slots = [pref] if pref is not None else range(480, end_minutes + 1 - duration, 15)
         for begin in slots:
             finish = begin + duration
-            if begin < 480 or finish > 1020:
+            if begin < 480 or finish > end_minutes:
                 continue
             if any(not (finish + travel <= item["begin"] or
                         begin >= item["finish"] + travel) for item in appointments):
@@ -429,12 +437,13 @@ def allocate(df, start, travel, limit, days_off):
         scheduled.append(record)
     if unplaced:
         remaining = rescue_pending(unplaced, occupied, scheduled, dates, days_off,
-                                   travel, limit, area_relation, lunch_possible)
+                                   travel, limit, area_relation, lunch_possible,
+                                   end_minutes=end_minutes)
         rescued_count = len(unplaced) - len(remaining)
         if rescued_count:
             st.success(f"自動補排成功 {rescued_count} 趟：已調整其他案件日期或時段，且保留既有施工限制。")
         for job in remaining:
-            reason, suggestion = pending_reason(job, dates, occupied, days_off, limit)
+            reason, suggestion = pending_reason(job, dates, occupied, days_off, limit, end_minutes)
             pending.append({"店家": job["name"], "第幾次": job["visit"],
                             "原因": reason, "建議處理": suggestion})
     scheduled.sort(key=lambda x: (x["日期"], x["師傅"], x["開始"]))
@@ -619,7 +628,7 @@ if source == "已儲存客戶（不用上傳）":
         if st.button(f"📅 產生 {month:%Y 年 %m 月} 排班（永久客戶資料庫）",
                      type="primary", key="generate_saved_month"):
             st.session_state.pop("calendar_editor", None)
-            result = allocate(pd.DataFrame(selected_customers), month, buffer, max_jobs, leave)
+            result = allocate(pd.DataFrame(selected_customers), month, buffer, max_jobs, leave, day_end_minutes)
             try:
                 save_month(month_key, result[0], result[1])
                 st.session_state["schedule_result"] = result
@@ -739,7 +748,7 @@ if files:
         st.caption("目前選擇永久資料庫，請使用上方「產生本月排班（永久客戶資料庫）」按鈕；Excel 不會取代資料庫名單。")
     if source == "本次上傳的 Excel" and st.button("產生試排班", type="primary"):
         st.session_state.pop("calendar_editor", None)
-        result = allocate(df_for_schedule, month, buffer, max_jobs, leave)
+        result = allocate(df_for_schedule, month, buffer, max_jobs, leave, day_end_minutes)
         if configured():
             try:
                 save_month(month_key, result[0], result[1])
@@ -752,7 +761,7 @@ if files:
 if not files and due and not monthly_only and source != "已儲存客戶（不用上傳）":
     st.info(f"本月有 {len(due)} 家跨月客戶，無須重新上傳 Excel。")
     if st.button("產生跨月客戶試排班"):
-        result = allocate(pd.DataFrame(due), month, buffer, max_jobs, leave)
+        result = allocate(pd.DataFrame(due), month, buffer, max_jobs, leave, day_end_minutes)
         try:
             save_month(month_key, result[0], result[1])
             st.session_state["schedule_result"] = result
@@ -825,7 +834,7 @@ if "schedule_result" in st.session_state:
             pending.to_excel(writer, sheet_name="待排清單", index=False)
         st.download_button("下載試排 Excel", output.getvalue(), "排班試排.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
-        edited, issues = show_calendar(scheduled, leave, buffer, max_jobs)
+        edited, issues = show_calendar(scheduled, leave, buffer, max_jobs, day_end_minutes)
         if not issues and not edited.reset_index(drop=True).equals(scheduled.reindex(columns=edited.columns).reset_index(drop=True)):
             if configured():
                 try:
