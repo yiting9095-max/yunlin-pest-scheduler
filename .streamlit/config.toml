@@ -5,3 +5,10 @@ enableXsrfProtection = true
 
 [browser]
 gatherUsageStats = false
+
+[theme]
+primaryColor = "#157566"
+backgroundColor = "#F6F9F7"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#20332F"
+font = "sans serif"
