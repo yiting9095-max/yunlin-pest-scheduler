@@ -10,20 +10,20 @@ def _gap(area_a, area_b, travel, area_relation):
     return max(travel, 90 if relation == 2 else 45 if relation == 1 else 0)
 
 
-def _starts(job):
+def _starts(job, end_minutes=1020):
     duration = job["duration"]
-    return [job["pref"]] if job["pref"] is not None else range(480, 1021 - duration, 15)
+    return [job["pref"]] if job["pref"] is not None else range(480, end_minutes + 1 - duration, 15)
 
 
 def _fits(job, day, tech, begin, appointments, days_off, travel, limit,
-          area_relation, lunch_possible):
+          area_relation, lunch_possible, end_minutes=1020):
     finish = begin + job["duration"]
     if (not job["earliest"] <= day.day <= job["latest"]
             or day.weekday() not in job["permitted"]
             or tech not in job["techs"]
             or day.isoformat() in days_off.get(tech, set())
             or len(appointments) >= limit
-            or begin < 480 or finish > 1020
+            or begin < 480 or finish > end_minutes
             or (job["pref"] is not None and begin != job["pref"])):
         return False
     for other in appointments:
@@ -37,7 +37,7 @@ def _fits(job, day, tech, begin, appointments, days_off, travel, limit,
 
 
 def _new_slot(job, origin_day, dates, occupied, days_off, travel, limit,
-              area_relation, lunch_possible):
+              area_relation, lunch_possible, end_minutes=1020):
     for day in sorted(dates, key=lambda d: (abs((d - origin_day).days), d)):
         if not job["earliest"] <= day.day <= job["latest"] or day.weekday() not in job["permitted"]:
             continue
@@ -47,15 +47,15 @@ def _new_slot(job, origin_day, dates, occupied, days_off, travel, limit,
             appointments = occupied[(day, tech)]
             if len(appointments) >= limit:
                 continue
-            for begin in _starts(job):
+            for begin in _starts(job, end_minutes):
                 if _fits(job, day, tech, begin, appointments, days_off, travel,
-                         limit, area_relation, lunch_possible):
+                         limit, area_relation, lunch_possible, end_minutes):
                     return day, tech, begin
     return None
 
 
 def rescue_pending(unplaced, occupied, scheduled, dates, days_off, travel, limit,
-                   area_relation, lunch_possible, max_moves_per_job=40):
+                   area_relation, lunch_possible, max_moves_per_job=40, end_minutes=1020):
     """Try moving one existing job to make room for each unplaced job.
 
     Mutates occupied/scheduled only after a full feasible move is found.
@@ -77,11 +77,11 @@ def rescue_pending(unplaced, occupied, scheduled, dates, days_off, travel, limit
                 if day.isoformat() in days_off.get(tech, set()):
                     continue
                 appointments = occupied[(day, tech)]
-                for begin in _starts(job):
+                for begin in _starts(job, end_minutes):
                     if attempts >= max_moves_per_job:
                         break
                     finish = begin + job["duration"]
-                    if begin < 480 or finish > 1020:
+                    if begin < 480 or finish > end_minutes:
                         continue
                     blockers = [x for x in appointments if not
                                 (finish + _gap(x["area"], job["area"], travel, area_relation) <= x["begin"]
@@ -91,14 +91,14 @@ def rescue_pending(unplaced, occupied, scheduled, dates, days_off, travel, limit
                     blocker = blockers[0]
                     appointments.remove(blocker)
                     if not _fits(job, day, tech, begin, appointments, days_off, travel,
-                                 limit, area_relation, lunch_possible):
+                                 limit, area_relation, lunch_possible, end_minutes):
                         appointments.append(blocker)
                         continue
                     attempts += 1
                     temporary = {"begin": begin, "finish": finish, "area": job["area"], "job": job}
                     appointments.append(temporary)
                     alternate = _new_slot(blocker["job"], day, dates, occupied, days_off,
-                                          travel, limit, area_relation, lunch_possible)
+                                          travel, limit, area_relation, lunch_possible, end_minutes)
                     if alternate is None:
                         appointments.remove(temporary)
                         appointments.append(blocker)
@@ -126,12 +126,13 @@ def rescue_pending(unplaced, occupied, scheduled, dates, days_off, travel, limit
     return remaining
 
 
-def pending_reason(job, dates, occupied, days_off, limit):
+def pending_reason(job, dates, occupied, days_off, limit, end_minutes=1020):
     """Give a defensible primary reason, rather than claiming a generic conflict."""
     if job["duration"] > 360:
         return "施工工時過長，無法保留30分鐘午休", "請確認預估工時是否正確"
-    if job["pref"] is not None and (job["pref"] < 480 or job["pref"] + job["duration"] > 1020):
-        return "指定時間超出 08:00–17:00", "請確認是否能調整施工時段"
+    if job["pref"] is not None and (job["pref"] < 480 or job["pref"] + job["duration"] > end_minutes):
+        end_label = f"{end_minutes//60:02d}:{end_minutes%60:02d}"
+        return f"指定時間超出 08:00–{end_label}", "請確認是否能調整施工時段"
     allowed = [day for day in dates if job["earliest"] <= day.day <= job["latest"]
                and day.weekday() in job["permitted"]]
     if not allowed:
