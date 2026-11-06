@@ -14,7 +14,7 @@ CHINESE_NUMBERS = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
 def continuous_months(value):
     """Recognize '連續三個月' and '連續六個月' as a finite monthly series."""
     text = str(value or "").replace(" ", "").replace("　", "").replace("個", "")
-    match = re.search(r"連續([一二三四五六七八九十]|\\d{1,2})月", text)
+    match = re.search(r"連續([一二三四五六七八九十]|\d{1,2})月", text)
     if not match:
         return 0
     token = match.group(1)
@@ -38,8 +38,8 @@ def add_months(year, month, delta):
 
 def planned_months_from_note(note):
     """Parse *only* standalone ROC month lists such as 115/9.12.116/3.6."""
-    raw = re.sub(r"\\s+", "", str(note or ""))
-    if not re.fullmatch(r"\\d{2,3}/\\d{1,2}(?:[.,、]\\d{1,2})*(?:[.,、]\\d{2,3}/\\d{1,2}(?:[.,、]\\d{1,2})*)*", raw):
+    raw = re.sub(r"\s+", "", str(note or ""))
+    if not re.fullmatch(r"\d{2,3}/\d{1,2}(?:[.,、]\d{1,2})*(?:[.,、]\d{2,3}/\d{1,2}(?:[.,、]\d{1,2})*)*", raw):
         return []
     year = None
     found = []
