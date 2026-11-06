@@ -171,7 +171,8 @@ with month_date_col:
     month = st.date_input("排程月份", key="selected_month_date",
                           help="可選擇任何月份，例如 2026/12/01；不必先在左側找到該月份。")
 st.caption(f"目前選擇 {month:%Y 年 %m 月}。新月份不需要先建立歷史紀錄，可直接產生班表。")
-monthly_only = st.checkbox("本次只排每月固定客戶（暫不安排跨月客戶）", value=True)
+monthly_only = st.checkbox("本次只排每月固定客戶（不含跨月／連續施工）", value=False,
+                           help="預設包含本月到期的跨月與連續施工客戶；如只排每月固定客戶可勾選。")
 end_of_day = st.time_input(
     "加班最晚完工時間（盡量 17:00 前下班）",
     value=time(19, 0),
@@ -276,6 +277,8 @@ def cycle_months(value):
         return 12
     if any(x in s for x in ("每二月", "每2月", "二月一次", "2月一次", "雙月")):
         return 2
+    if any(x in s for x in ("每四月", "每4月", "四月一次", "4月一次")):
+        return 4
     if any(x in s for x in ("每三月", "每3月", "三月一次", "3月一次", "每季", "每季度", "一季一次")):
         return 3
     return 0
@@ -712,7 +715,7 @@ with st.sidebar:
     st.write(f"每月固定 {len(monthly_customers)} 家 · {monthly_visits_total} 趟")
     st.write(f"跨月到期 {len(due)} 家")
     if monthly_only and due:
-        st.caption("目前只排每月固定客戶，跨月到期案件暫不加入。")
+        st.caption("目前只排每月固定客戶，跨月到期及連續施工案件暫不加入。")
     if missing_dates:
         st.info(f"{len(missing_dates)} 家跨月客戶尚無完工日期且非首次排班月；不會擅自推進週期")
     if unrecognized_customers:
@@ -758,6 +761,37 @@ if cross_rows:
     st.dataframe(pd.DataFrame(cross_rows), hide_index=True, use_container_width=True)
 else:
     st.info("目前沒有符合條件的跨月客戶。")
+
+songchuan_registry = [
+    r for r in saved_customers if is_songchuan(
+        (r.get("details") or {}).get("客戶／案場", r["customer_key"]))
+]
+if songchuan_registry:
+    with st.expander(f"松川精密｜同日施工群組（{len(songchuan_registry)} 處）"):
+        st.caption("所有當月應施作據點須集中同一天，每處兩位師傅；連續三／六個月的據點也會依首排月份判定。")
+        st.dataframe(pd.DataFrame([
+            {"據點": r["customer_key"],
+             "施工頻率": (r.get("details") or {}).get("施工頻率", ""),
+             "本月狀態": ("每月固定" if frequency((r.get("details") or {}).get("施工頻率", ""))
+                          else cross_month_info(r, month, cycle_months)["本月狀態"]),
+             "最低派工人數": (r.get("details") or {}).get("最低派工人數", "2")}
+            for r in songchuan_registry
+        ]), hide_index=True, use_container_width=True)
+        if "schedule_result" in st.session_state:
+            existing_schedule = st.session_state["schedule_result"][0]
+            if not existing_schedule.empty and "店家" in existing_schedule.columns:
+                song_saved = existing_schedule[
+                    existing_schedule["店家"].fillna("").astype(str).map(is_songchuan)]
+                if not song_saved.empty:
+                    dates_used = sorted(song_saved["日期"].astype(str).unique())
+                    missing_crew = ("協作師傅" not in song_saved.columns or
+                                    song_saved["協作師傅"].fillna("").astype(str).str.strip().eq("").any())
+                    if len(dates_used) > 1 or missing_crew:
+                        st.warning("目前已儲存的舊班表仍有松川分散日期或未安排雙人："
+                                   + "、".join(dates_used)
+                                   + "。請重新產生本月班表後再確認所有其他客戶的安排。")
+                    else:
+                        st.success("本月松川已排班據點集中同一天，且均有兩位師傅。")
 
 if missing_dates:
     with st.expander(f"跨月待確認：{len(missing_dates)} 家缺少完工／首排依據，尚未列入本月排班"):
@@ -840,7 +874,7 @@ if source == "已儲存客戶（不用上傳）":
         f"跨月本月到期 {len(due)} 家；本次將安排 {len(selected_customers)} 家。"
     )
     if monthly_only and due:
-        st.caption("如要同時安排跨月到期客戶，請取消上方「本次只排每月固定客戶」勾選。")
+        st.caption("如要同時安排跨月到期與連續施工客戶，請取消上方「本次只排每月固定客戶」勾選。")
     if missing_dates:
         st.warning(f"另有 {len(missing_dates)} 家跨月客戶尚未登記上次完工，未判定本月是否應排。"
                    "請到上方「跨月待確認」核對；這些客戶沒有從資料庫消失。")
