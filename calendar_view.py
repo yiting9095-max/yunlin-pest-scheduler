@@ -14,7 +14,7 @@ def _minutes(value):
     except (ValueError, TypeError):
         return None
 
-def validate_schedule(df, days_off, travel, limit):
+def validate_schedule(df, days_off, travel, limit, end_minutes=1020):
     issues = []
     if df.empty:
         return issues
@@ -31,8 +31,9 @@ def validate_schedule(df, days_off, travel, limit):
             continue
         if day.weekday() >= 5 or day.isoformat() in days_off[tech]:
             issues.append(f"第 {i+1} 列：師傅休假或週末")
-        if start is None or end is None or start >= end or start < 480 or end > 1020:
-            issues.append(f"第 {i+1} 列：工時超出 08:00–17:00 ")
+        if start is None or end is None or start >= end or start < 480 or end > end_minutes:
+            end_label = f"{end_minutes//60:02d}:{end_minutes%60:02d}"
+            issues.append(f"第 {i+1} 列：工時超出 08:00–{end_label}")
     for (day, tech), g in df.groupby(["日期", "師傅"], dropna=False):
         if len(g) > limit:
             issues.append(f"{day} {tech}：超過每日 {limit} 案")
@@ -44,7 +45,7 @@ def validate_schedule(df, days_off, travel, limit):
                 issues.append(f"{day} {tech}：{prev[2]} → {nxt[2]} 時段重疊或交通緩衝不足")
     return issues
 
-def show_calendar(df, days_off, travel, limit):
+def show_calendar(df, days_off, travel, limit, end_minutes=1020):
     st.subheader("每週排班行事曆")
     if df.empty:
         st.info("目前沒有已排工作")
@@ -80,7 +81,7 @@ def show_calendar(df, days_off, travel, limit):
     st.subheader("手動修改排班")
     st.caption("可修改日期、師傅、開始／結束時間；修改後自動檢查衝突，無衝突時自動儲存到歷史月份。")
     edited = st.data_editor(df[FIELDS].copy(), num_rows="fixed", use_container_width=True, hide_index=True, key="calendar_editor")
-    issues = validate_schedule(edited, days_off, travel, limit)
+    issues = validate_schedule(edited, days_off, travel, limit, end_minutes)
     if issues:
         st.error(f"發現 {len(issues)} 項排班衝突，請先修正")
         for item in issues[:50]:
