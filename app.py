@@ -39,7 +39,21 @@ with st.sidebar:
         st.info("請先完成 Supabase 連線，才能保留排班紀錄。")
     st.caption("目前每個月份保留最新一份班表；重新試排會覆蓋該月舊版。")
 
-month = st.date_input("排程月份", key="selected_month_date")
+# 直接切換月份；左側歷史紀錄只列出已儲存月份，不代表其他月份不能排。
+month_buttons = st.columns(2)
+with month_buttons[0]:
+    if st.button("◀ 上個月", key="month_prev"):
+        current = st.session_state["selected_month_date"].replace(day=1)
+        st.session_state["selected_month_date"] = (current - timedelta(days=1)).replace(day=1)
+        st.rerun()
+with month_buttons[1]:
+    if st.button("下個月 ▶", key="month_next"):
+        current = st.session_state["selected_month_date"].replace(day=1)
+        st.session_state["selected_month_date"] = (current.replace(day=28) + timedelta(days=4)).replace(day=1)
+        st.rerun()
+month = st.date_input("排程月份", key="selected_month_date",
+                      help="可選擇任何月份，例如 2026/12/01；不必先在左側找到該月份。")
+st.caption(f"目前要排：{month:%Y 年 %m 月}。左側只顯示已儲存的班表；新月份請先選月份，再按下方產生試排班。")
 buffer = st.number_input("兩案間交通緩衝（分鐘）", min_value=0, max_value=180, value=30, step=5)
 max_jobs = st.number_input("每位師傅每日最多案數", min_value=1, max_value=10, value=10)
 monthly_only = st.checkbox("本次只排每月固定客戶（暫不安排跨月客戶）", value=True)
