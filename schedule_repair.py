@@ -128,7 +128,7 @@ def rescue_pending(unplaced, occupied, scheduled, dates, days_off, travel, limit
 
 def pending_reason(job, dates, occupied, days_off, limit):
     """Give a defensible primary reason, rather than claiming a generic conflict."""
-    if job["duration"] > 510:
+    if job["duration"] > 360:
         return "施工工時過長，無法保留30分鐘午休", "請確認預估工時是否正確"
     if job["pref"] is not None and (job["pref"] < 480 or job["pref"] + job["duration"] > 1020):
         return "指定時間超出 08:00–17:00", "請確認是否能調整施工時段"
