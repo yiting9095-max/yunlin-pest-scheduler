@@ -157,14 +157,15 @@ with month_prev_col:
         current = st.session_state["selected_month_date"].replace(day=1)
         st.session_state["selected_month_date"] = (current - timedelta(days=1)).replace(day=1)
         st.rerun()
-with month_date_col:
-    month = st.date_input("排程月份", key="selected_month_date",
-                          help="可選擇任何月份，例如 2026/12/01；不必先在左側找到該月份。")
 with month_next_col:
     if st.button("下個月 ▶", key="month_next", use_container_width=True):
         current = st.session_state["selected_month_date"].replace(day=1)
         st.session_state["selected_month_date"] = (current.replace(day=28) + timedelta(days=4)).replace(day=1)
         st.rerun()
+# 必須先處理月份按鈕，再建立 date_input，避免修改已建立的 widget key。
+with month_date_col:
+    month = st.date_input("排程月份", key="selected_month_date",
+                          help="可選擇任何月份，例如 2026/12/01；不必先在左側找到該月份。")
 st.caption(f"目前選擇 {month:%Y 年 %m 月}。新月份不需要先建立歷史紀錄，可直接產生班表。")
 monthly_only = st.checkbox("本次只排每月固定客戶（暫不安排跨月客戶）", value=True)
 with st.expander("進階排班設定｜交通緩衝、每日案數、師傅休假"):
