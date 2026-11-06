@@ -169,11 +169,11 @@ with month_date_col:
 st.caption(f"目前選擇 {month:%Y 年 %m 月}。新月份不需要先建立歷史紀錄，可直接產生班表。")
 monthly_only = st.checkbox("本次只排每月固定客戶（暫不安排跨月客戶）", value=True)
 end_of_day = st.time_input(
-    "每日最晚完工時間（可超過下午 5 點）",
+    "加班最晚完工時間（盡量 17:00 前下班）",
     value=time(19, 0),
     step=1800,
     key="end_of_day",
-    help="預設 19:00；可依當日需求調整。排班和手動行事曆都會遵守此時間。"
+    help="優先安排 17:00 前完工；只有無法安排時才使用 17:00 後的時段，最晚不超過此時間。"
 )
 day_end_minutes = end_of_day.hour * 60 + end_of_day.minute
 with st.expander("進階排班設定｜交通緩衝、每日案數、師傅休假"):
@@ -189,7 +189,7 @@ with st.expander("進階排班設定｜交通緩衝、每日案數、師傅休�
         raw = cols[i].text_input(f"{tech} 師傅休假日", placeholder="2026-11-12,2026-11-20")
         leave[tech] = {x.strip() for x in raw.split(",") if x.strip()}
 with st.expander("查看排班規則與交通時間說明"):
-    st.write(f"週一至週五 08:00–{end_of_day:%H:%M}；11:00–14:30 保留至少 30 分鐘午休。")
+    st.write(f"週一至週五 08:00 開始，優先 17:00 前完工；必要時可延長至 {end_of_day:%H:%M}。11:00–14:30 保留至少 30 分鐘午休。")
     st.write("同區域優先、鄰近區域可跨區；水林／北港／新港可同日安排，優先補足低工時師傅。")
     st.write("鄰近區域暫留至少 45 分鐘、其他跨區至少 90 分鐘。交通緩衝僅為估算，正式派工請核對實際地址；未排入案件列入待排。")
 
@@ -378,7 +378,8 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
         j["order"],
         j["visit"],
     ))
-    # 第一輪先排受限案件；第二輪再嘗試補排，避免部分案件因先後順序漏排。
+    # 17:00 前的可行時段優先；確實排不下才安排 17:00 後。
+    # 保留客戶指定時間、休假、午休及交通限制。
     for job in jobs:
         candidates = []
         for d in dates:
@@ -411,6 +412,7 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
                     workload = sum(x["finish"] - x["begin"] for x in appointments)
                     underloaded = workload < 240
                     score = (
+                        0 if finish <= 1020 else 1,
                         0 if underloaded else 1,
                         workload if underloaded else best_relation,
                         best_relation,
