@@ -64,8 +64,8 @@ def validate_schedule(df, days_off, travel, limit, end_minutes=1020):
              for _, r in g.iterrows()]
         )
         for prev, nxt in zip(appointments, appointments[1:]):
-            # 松川精密各樓層／餐廳屬同廠區，接續施工不需要跨案場交通。
-            buffer = 0 if (str(prev[2]).startswith("松川精密") and
+            # 松川精密各樓層／餐廳屬同廠區，預留 5 分鐘移動。
+            buffer = 5 if (str(prev[2]).startswith("松川精密") and
                            str(nxt[2]).startswith("松川精密")) else travel
             if nxt[0] < prev[1] + buffer:
                 issues.append(f"{day} {tech}：{prev[2]} → {nxt[2]} 時段重疊或交通緩衝不足")
