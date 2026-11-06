@@ -5,6 +5,7 @@ import pandas as pd
 import streamlit as st
 from calendar_view import show_calendar
 from schedule_store import configured, load_month, save_month, list_months, load_customers, upsert_customers, mark_completed
+from schedule_repair import rescue_pending, pending_reason
 
 st.set_page_config(page_title="耘箖環衛｜智慧排班", layout="wide")
 st.title("耘箖環衛｜智慧排班")
@@ -151,7 +152,7 @@ def allocate(df, start, travel, limit, days_off):
     dates = [date(start.year, start.month, d) for d in range(1, end + 1)
              if date(start.year, start.month, d).weekday() < 5]
     occupied = {(d, t): [] for d in dates for t in "ABCD"}
-    scheduled, pending = [], []
+    scheduled, pending, unplaced = [], [], []
     jobs = []
     for order, (_, row) in enumerate(df.iterrows()):
         name = str(row.get("客戶／案場", "")).strip()
@@ -275,22 +276,30 @@ def allocate(df, start, travel, limit, days_off):
                     )
                     candidates.append((score, d, tech, begin, finish))
         if not candidates:
-            reason = ("指定施工時間超出 08:00–17:00" if job["pref"] is not None and
-                      (job["pref"] < 480 or job["pref"] + job["duration"] > 1020)
-                      else "施工工時超過每日可用時間" if job["duration"] > 540
-                      else "指定星期／時段、師傅休假、午休、交通或當日容量無可用空檔")
-            pending.append({"店家": job["name"], "第幾次": job["visit"], "原因": reason})
+            unplaced.append(job)
             continue
         _, d, tech, begin, finish = min(candidates, key=lambda item: item[0])
-        occupied[(d, tech)].append({
-            "begin": begin, "finish": finish, "area": job["area"]
-        })
-        scheduled.append({
+        record = {
             "日期": d.isoformat(), "師傅": tech,
             "開始": f"{begin//60:02d}:{begin%60:02d}",
             "結束": f"{finish//60:02d}:{finish%60:02d}",
             "區域": job["area"], "店家": job["name"], "第幾次": job["visit"]
+        }
+        occupied[(d, tech)].append({
+            "begin": begin, "finish": finish, "area": job["area"],
+            "job": job, "schedule_row": record
         })
+        scheduled.append(record)
+    if unplaced:
+        remaining = rescue_pending(unplaced, occupied, scheduled, dates, days_off,
+                                   travel, limit, area_relation, lunch_possible)
+        rescued_count = len(unplaced) - len(remaining)
+        if rescued_count:
+            st.success(f"自動補排成功 {rescued_count} 趟：已調整其他案件日期或時段，且保留既有施工限制。")
+        for job in remaining:
+            reason, suggestion = pending_reason(job, dates, occupied, days_off, limit)
+            pending.append({"店家": job["name"], "第幾次": job["visit"],
+                            "原因": reason, "建議處理": suggestion})
     scheduled.sort(key=lambda x: (x["日期"], x["師傅"], x["開始"]))
     return pd.DataFrame(scheduled), pd.DataFrame(pending)
 
