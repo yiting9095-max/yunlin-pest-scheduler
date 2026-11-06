@@ -12,7 +12,9 @@ def _gap(area_a, area_b, travel, area_relation):
 
 def _starts(job, end_minutes=1020):
     duration = job["duration"]
-    return [job["pref"]] if job["pref"] is not None else range(480, end_minutes + 1 - duration, 15)
+    start = job.get("open_from", 480)
+    stop = min(end_minutes, job.get("open_until", end_minutes))
+    return [job["pref"]] if job["pref"] is not None else range(start, stop + 1 - duration, 15)
 
 
 def _fits(job, day, tech, begin, appointments, days_off, travel, limit,
@@ -23,7 +25,8 @@ def _fits(job, day, tech, begin, appointments, days_off, travel, limit,
             or tech not in job["techs"]
             or day.isoformat() in days_off.get(tech, set())
             or len(appointments) >= limit
-            or begin < 480 or finish > end_minutes
+            or begin < job.get("open_from", 480)
+            or finish > min(end_minutes, job.get("open_until", end_minutes))
             or (job["pref"] is not None and begin != job["pref"])):
         return False
     for other in appointments:
@@ -81,7 +84,7 @@ def rescue_pending(unplaced, occupied, scheduled, dates, days_off, travel, limit
                     if attempts >= max_moves_per_job:
                         break
                     finish = begin + job["duration"]
-                    if begin < 480 or finish > end_minutes:
+                    if begin < job.get("open_from", 480) or finish > min(end_minutes, job.get("open_until", end_minutes)):
                         continue
                     blockers = [x for x in appointments if not
                                 (finish + _gap(x["area"], job["area"], travel, area_relation) <= x["begin"]
