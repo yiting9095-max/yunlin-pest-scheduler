@@ -8,6 +8,8 @@ from calendar_view import show_calendar
 from schedule_store import configured, load_month, save_month, list_months, load_customers, upsert_customers, mark_completed
 from schedule_repair import rescue_pending, pending_reason
 from team_rules import required_staff
+from cross_month import continuous_months, month_distance, cross_month_info
+from songchuan_group import is_songchuan, plan_songchuan_day
 
 st.set_page_config(
     page_title="耘箖環衛｜智慧排班",
@@ -195,6 +197,7 @@ with st.expander("查看排班規則與交通時間說明"):
     st.write("同區域優先、鄰近區域可跨區；水林／北港／新港可同日安排，優先補足低工時師傅。")
     st.write("鄰近區域暫留至少 45 分鐘、其他跨區至少 90 分鐘。交通緩衝僅為估算，正式派工請核對實際地址；未排入案件列入待排。")
     st.write("益壽國際及松川精密各案場：每次施工至少兩位師傅，兩人同時占用施工時段；無法配足人員則列入待排。")
+    st.write("松川精密同月份應做的據點必須同日集中；廠內不同樓層可接續施工，若 08:00–10:00 不足，最多延至 11:00 並提示確認。")
 
 def allowed_days(value):
     text = str(value).strip()
@@ -349,6 +352,17 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
             continue
         count = frequency(row.get("施工頻率", ""))
         cycle = cycle_months(row.get("施工頻率", ""))
+        continuous = continuous_months(row.get("施工頻率", ""))
+        if continuous:
+            first_month = str(row.get("_首次排班月份", "")).strip()
+            distance = month_distance(first_month, start)
+            if distance is None:
+                pending.append({"店家": name, "原因": "連續施工未設定起始月份",
+                                "建議處理": "請在永久客戶資料中確認首次排班月份"})
+                continue
+            if not 0 <= distance < continuous:
+                continue
+            count = 1
         # 複合頻率例如「投藥每個月一次、消毒二個月一次」，
         # 至少要保留每月固定施工，不能被跨月週期整筆排除。
         if cycle and count == 0:
@@ -441,6 +455,41 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
         j["order"],
         j["visit"],
     ))
+    # 松川精密同廠區所有當月施工須原子化排在同一天。
+    # 先保留雙人施工時段，避免被其他客戶分割成不同日期。
+    songchuan_jobs = [job for job in jobs if is_songchuan(job["name"])]
+    if len(songchuan_jobs) >= 2:
+        group_plan = plan_songchuan_day(songchuan_jobs, dates, days_off, end_minutes)
+        if group_plan is None:
+            for job in songchuan_jobs:
+                pending.append({"店家": job["name"], "第幾次": job["visit"],
+                                "原因": "松川須同一天且每處至少兩位師傅，無法安排完整同日班",
+                                "建議處理": "確認四位師傅的共同施工日及建議時段；不可分散日期或改成單人"})
+        else:
+            extended = []
+            for job, d, team, begin, finish in group_plan:
+                record = {
+                    "日期": d.isoformat(), "師傅": team[0], "協作師傅": team[1],
+                    "開始": f"{begin//60:02d}:{begin%60:02d}",
+                    "結束": f"{finish//60:02d}:{finish%60:02d}",
+                    "區域": job["area"], "店家": job["name"], "第幾次": job["visit"]
+                }
+                if finish > job["open_until"]:
+                    record["施工備註"] = "松川同日集中施工，超過原建議時段，請與客戶確認"
+                    extended.append(job["name"])
+                for tech in team:
+                    occupied[(d, tech)].append({
+                        "begin": begin, "finish": finish, "area": job["area"],
+                        "job": job, "schedule_row": record
+                    })
+                scheduled.append(record)
+            st.info(f"松川精密已集中安排在 {group_plan[0][1]:%Y/%m/%d}："
+                    f"{len(group_plan)} 處施工，每處兩位師傅。")
+            if extended:
+                st.warning("松川為了同日完成，部分時段超出原建議 08:00–10:00（最晚 10:40），"
+                           "請先與客戶確認：" + "、".join(extended))
+        jobs = [job for job in jobs if not is_songchuan(job["name"])]
+
     # 17:00 前優先；雙人案件必須讓兩位師傅在同一時段都有空檔。
     # 每一趟施工只存一筆紀錄，協作師傅也會占用相同時間與每日案數。
     for job in jobs:
@@ -635,6 +684,14 @@ for record in saved_customers:
     if monthly_visits:
         monthly_customers.append(details)
         continue
+    continuous = continuous_months(details.get("施工頻率", ""))
+    if continuous:
+        distance = month_distance(details.get("_首次排班月份", ""), month)
+        if distance is not None and 0 <= distance < continuous:
+            due.append(details)
+        elif distance is None:
+            missing_dates.append(record["customer_key"])
+        continue
     cycle = cycle_months(details.get("施工頻率", ""))
     if not cycle:
         unrecognized_customers.append(details)
@@ -661,8 +718,49 @@ with st.sidebar:
     if unrecognized_customers:
         st.warning(f"{len(unrecognized_customers)} 家施工頻率無法辨識，請檢查客戶資料")
 
+# 獨立跨月名冊：所有非每月固定客戶都看得見，包含尚未到期與未排班者。
+cross_month_records = [
+    r for r in saved_customers
+    if not frequency((r.get("details") or {}).get("施工頻率", ""))
+]
+st.subheader("跨月客戶名單")
+st.caption("名單直接來自永久客戶資料庫，不需重複匯入；備註中的月份僅供核對，未確認前不視為已完工。")
+cross_cols = st.columns(2)
+with cross_cols[0]:
+    cross_keyword = st.text_input("搜尋跨月客戶", key="cross_month_keyword", placeholder="例如：益壽、松川")
+with cross_cols[1]:
+    cross_filter = st.selectbox("跨月狀態", ["全部", "本月應排", "待確認", "尚未到期／已結束"],
+                                key="cross_month_filter")
+cross_rows = []
+for record in cross_month_records:
+    info = cross_month_info(record, month, cycle_months)
+    details = record.get("details") or {}
+    status = info["本月狀態"]
+    if cross_keyword.strip() and normalize_shop_search(cross_keyword) not in normalize_shop_search(record["customer_key"]):
+        continue
+    if cross_filter == "本月應排" and not info["是否本月應排"]:
+        continue
+    if cross_filter == "待確認" and "待確認" not in status:
+        continue
+    if cross_filter == "尚未到期／已結束" and (info["是否本月應排"] or "待確認" in status):
+        continue
+    cross_rows.append({
+        "客戶": record["customer_key"], "區域": details.get("區域", ""),
+        "施工頻率": details.get("施工頻率", ""),
+        "預計施工月份": info["預計施工月份"],
+        "本月狀態": status,
+        "上次完工": record.get("last_completed") or "未登記",
+        "最低派工人數": details.get("最低派工人數", "1"),
+        "施工備註": details.get("特殊限制／備註", "")
+    })
+st.caption(f"跨月客戶共 {len(cross_month_records)} 家，符合篩選 {len(cross_rows)} 家")
+if cross_rows:
+    st.dataframe(pd.DataFrame(cross_rows), hide_index=True, use_container_width=True)
+else:
+    st.info("目前沒有符合條件的跨月客戶。")
+
 if missing_dates:
-    with st.expander(f"跨月待確認：{len(missing_dates)} 家未登記上次完工，尚未列入本月排班"):
+    with st.expander(f"跨月待確認：{len(missing_dates)} 家缺少完工／首排依據，尚未列入本月排班"):
         missing_keys = set(missing_dates)
         st.caption("這些客戶仍在永久資料庫。請核對施工備註與週期，不要把預計施工月份當作已完工日期。")
         st.dataframe(pd.DataFrame([
