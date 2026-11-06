@@ -1,11 +1,13 @@
 from datetime import date, datetime, timedelta, time
 from calendar import monthrange
 import io
+from itertools import combinations
 import pandas as pd
 import streamlit as st
 from calendar_view import show_calendar
 from schedule_store import configured, load_month, save_month, list_months, load_customers, upsert_customers, mark_completed
 from schedule_repair import rescue_pending, pending_reason
+from team_rules import required_staff
 
 st.set_page_config(
     page_title="耘箖環衛｜智慧排班",
@@ -192,6 +194,7 @@ with st.expander("查看排班規則與交通時間說明"):
     st.write(f"週一至週五 08:00 開始，優先 17:00 前完工；必要時可延長至 {end_of_day:%H:%M}。11:00–14:30 保留至少 30 分鐘午休。")
     st.write("同區域優先、鄰近區域可跨區；水林／北港／新港可同日安排，優先補足低工時師傅。")
     st.write("鄰近區域暫留至少 45 分鐘、其他跨區至少 90 分鐘。交通緩衝僅為估算，正式派工請核對實際地址；未排入案件列入待排。")
+    st.write("益壽國際及松川精密各案場：每次施工至少兩位師傅，兩人同時占用施工時段；無法配足人員則列入待排。")
 
 def allowed_days(value):
     text = str(value).strip()
@@ -371,6 +374,11 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
             pending.append({"店家": name, "原因": "施工工時無效"})
             continue
         area = str(row.get("區域", "")).strip()
+        min_staff = required_staff(name, row.get("最低派工人數", ""))
+        if min_staff > 2:
+            pending.append({"店家": name, "原因": f"需要 {min_staff} 人，但目前系統最多支援雙人施工",
+                            "建議處理": "請人工安排並確認派工人數"})
+            continue
         pref = minutes(row.get("建議施工時間", ""))
         open_from, open_until, time_note = time_bounds(
             row.get("建議施工時間", ""), duration, end_minutes)
@@ -391,7 +399,7 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
             jobs.append({
                 "name": name, "area": area, "duration": duration,
                 "pref": pref, "open_from": open_from, "open_until": open_until,
-                "permitted": permitted, "techs": techs,
+                "permitted": permitted, "techs": techs, "min_staff": min_staff,
                 "visit": visit + 1, "earliest": earliest, "latest": latest,
                 "order": order,
             })
@@ -425,6 +433,7 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
     # 先安排受限較多的工作，降低指定時段及指定師傅的漏排率。
     jobs.sort(key=lambda j: (
         j["pref"] is None,
+        -j["min_staff"],
         len(j["techs"]),
         len(j["permitted"]),
         j["latest"] - j["earliest"],
@@ -432,65 +441,93 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
         j["order"],
         j["visit"],
     ))
-    # 17:00 前的可行時段優先；確實排不下才安排 17:00 後。
-    # 保留客戶指定時間、休假、午休及交通限制。
+    # 17:00 前優先；雙人案件必須讓兩位師傅在同一時段都有空檔。
+    # 每一趟施工只存一筆紀錄，協作師傅也會占用相同時間與每日案數。
     for job in jobs:
         candidates = []
+        if job["min_staff"] == 2:
+            if len(job["techs"]) == 1:
+                fixed = job["techs"][0]
+                teams = [(fixed, other) for other in "ABCD" if other != fixed]
+            else:
+                teams = list(combinations("ABCD", 2))
+        else:
+            teams = [(tech,) for tech in job["techs"]]
+
         for d in dates:
             if not job["earliest"] <= d.day <= job["latest"] or d.weekday() not in job["permitted"]:
                 continue
-            for tech in job["techs"]:
-                if d.isoformat() in days_off[tech]:
+            for team in teams:
+                if any(d.isoformat() in days_off[tech] or
+                       len(occupied[(d, tech)]) >= limit for tech in team):
                     continue
-                appointments = occupied[(d, tech)]
-                if len(appointments) >= limit:
-                    continue
-                # 相同區域、鄰近區域、其他區域使用不同保守交通緩衝。
-                # 不以鄉鎮相鄰代替實際路程；正式派工仍須確認地址。
-                def gap_for(other_area):
-                    relation = area_relation(other_area, job["area"])
-                    return max(travel, 90 if relation == 2 else 45 if relation == 1 else 0)
-
-                for begin, finish in available_slots(appointments, job["duration"], job["pref"],
-                                                     job["open_from"], job["open_until"]):
-                    if any(not (finish + gap_for(item["area"]) <= item["begin"] or
-                                begin >= item["finish"] + gap_for(item["area"])) for item in appointments):
+                lead_appointments = occupied[(d, team[0])]
+                for begin, finish in available_slots(
+                        lead_appointments, job["duration"], job["pref"],
+                        job["open_from"], job["open_until"]):
+                    workloads, relations, internal_gaps = [], [], 0
+                    valid = True
+                    for tech in team:
+                        appointments = occupied[(d, tech)]
+                        # 依區域採用保守的交通緩衝，兩位師傅都必須符合。
+                        if any(not (finish + max(travel,
+                                                90 if area_relation(item["area"], job["area"]) == 2
+                                                else 45 if area_relation(item["area"], job["area"]) == 1
+                                                else 0) <= item["begin"]
+                                    or begin >= item["finish"] + max(
+                                        travel,
+                                        90 if area_relation(item["area"], job["area"]) == 2
+                                        else 45 if area_relation(item["area"], job["area"]) == 1
+                                        else 0))
+                               for item in appointments):
+                            valid = False
+                            break
+                        if not lunch_possible([(x["begin"], x["finish"]) for x in appointments] +
+                                              [(begin, finish)]):
+                            valid = False
+                            break
+                        ordered = sorted(
+                            appointments + [{"begin": begin, "finish": finish, "area": job["area"]}],
+                            key=lambda x: x["begin"])
+                        internal_gaps += sum(
+                            max(0, nxt["begin"] - cur["finish"] -
+                                max(travel,
+                                    45 if area_relation(cur["area"], nxt["area"]) == 1
+                                    else 90 if area_relation(cur["area"], nxt["area"]) == 2
+                                    else 0))
+                            for cur, nxt in zip(ordered, ordered[1:]))
+                        relations.extend(area_relation(x["area"], job["area"]) for x in appointments)
+                        workloads.append(sum(x["finish"] - x["begin"] for x in appointments))
+                    if not valid:
                         continue
-                    ordered = sorted(appointments + [{"begin": begin, "finish": finish, "area": job["area"]}],
-                                     key=lambda x: x["begin"])
-                    internal_gaps = sum(max(0, nxt["begin"] - cur["finish"] -
-                                            max(travel, 45 if area_relation(cur["area"], nxt["area"]) == 1
-                                                else 90 if area_relation(cur["area"], nxt["area"]) == 2 else 0))
-                                        for cur, nxt in zip(ordered, ordered[1:]))
-                    relations = [area_relation(x["area"], job["area"]) for x in appointments]
-                    best_relation = min(relations, default=0)
-                    workload = sum(x["finish"] - x["begin"] for x in appointments)
-                    underloaded = workload < 240
                     score = (
                         0 if finish <= 1020 else 1,
-                        0 if underloaded else 1,
-                        workload if underloaded else best_relation,
-                        best_relation,
+                        0 if min(workloads) < 240 else 1,
+                        min(workloads),
+                        sum(workloads),
+                        min(relations, default=0),
                         internal_gaps,
                         d,
                         begin,
-                        tech,
+                        team,
                     )
-                    candidates.append((score, d, tech, begin, finish))
+                    candidates.append((score, d, team, begin, finish))
         if not candidates:
             unplaced.append(job)
             continue
-        _, d, tech, begin, finish = min(candidates, key=lambda item: item[0])
+        _, d, team, begin, finish = min(candidates, key=lambda item: item[0])
         record = {
-            "日期": d.isoformat(), "師傅": tech,
+            "日期": d.isoformat(), "師傅": team[0],
+            "協作師傅": team[1] if len(team) > 1 else "",
             "開始": f"{begin//60:02d}:{begin%60:02d}",
             "結束": f"{finish//60:02d}:{finish%60:02d}",
             "區域": job["area"], "店家": job["name"], "第幾次": job["visit"]
         }
-        occupied[(d, tech)].append({
-            "begin": begin, "finish": finish, "area": job["area"],
-            "job": job, "schedule_row": record
-        })
+        for tech in team:
+            occupied[(d, tech)].append({
+                "begin": begin, "finish": finish, "area": job["area"],
+                "job": job, "schedule_row": record
+            })
         scheduled.append(record)
     if unplaced:
         remaining = rescue_pending(unplaced, occupied, scheduled, dates, days_off,
@@ -629,7 +666,7 @@ else:
             chosen = st.selectbox("選擇客戶", [r["customer_key"] for r in matching], key="customer_edit_key")
             selected_record = next(r for r in matching if r["customer_key"] == chosen)
             original = dict(selected_record.get("details") or {})
-            editable_fields = ["客戶／案場", "區域", "施工頻率", "預估工時(分鐘)", "可施工星期", "建議施工時間", "指定防治師"]
+            editable_fields = ["客戶／案場", "區域", "施工頻率", "預估工時(分鐘)", "可施工星期", "建議施工時間", "指定防治師", "最低派工人數"]
             with st.form("customer_edit_form"):
                 changes = {}
                 for field in editable_fields:
@@ -771,6 +808,11 @@ if files:
                 previous = previous_records.get(key, {})
                 details = {str(k): str(v) for k, v in customer.items()}
                 details["_首次排班月份"] = (previous.get("details") or {}).get("_首次排班月份") or month_key
+                # Reimporting Excel must not erase permanent crew-size requirements.
+                if not str(details.get("最低派工人數", "")).strip():
+                    existing_minimum = (previous.get("details") or {}).get("最低派工人數")
+                    if existing_minimum is not None:
+                        details["最低派工人數"] = str(existing_minimum)
                 imported_last = parse_date(customer.get("上次施工日期", ""))
                 records.append({"customer_key": key, "details": details,
                                 "last_completed": (parse_date(previous.get("last_completed")) or imported_last).isoformat() if (parse_date(previous.get("last_completed")) or imported_last) else None})
@@ -867,7 +909,7 @@ if "schedule_result" in st.session_state:
                     lookup_failures.append(f"無法取得月份清單：{exc}")
             if not found.empty:
                 st.success(f"找到 {len(found)} 筆已排班紀錄")
-                display_cols = [c for c in ["店家", "排班月份", "日期", "開始", "結束", "師傅", "區域", "第幾次"] if c in found.columns]
+                display_cols = [c for c in ["店家", "排班月份", "日期", "開始", "結束", "師傅", "協作師傅", "區域", "第幾次"] if c in found.columns]
                 sort_cols = [c for c in ["日期", "開始"] if c in found.columns]
                 shown = found[display_cols]
                 st.dataframe(shown.sort_values(sort_cols) if sort_cols else shown, use_container_width=True, hide_index=True)
@@ -892,7 +934,8 @@ if "schedule_result" in st.session_state:
         st.download_button("下載試排 Excel", output.getvalue(), "排班試排.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
         edited, issues = show_calendar(scheduled, leave, buffer, max_jobs, day_end_minutes)
-        if not issues and not edited.reset_index(drop=True).equals(scheduled.reindex(columns=edited.columns).reset_index(drop=True)):
+        if not issues and not edited.fillna("").reset_index(drop=True).equals(
+                scheduled.reindex(columns=edited.columns).fillna("").reset_index(drop=True)):
             if configured():
                 try:
                     save_month(month_key, edited, pending)
