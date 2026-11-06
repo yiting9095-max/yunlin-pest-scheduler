@@ -588,20 +588,38 @@ if configured():
 
 st.markdown('<div class="yl-section-label"><span>02</span>客戶與完工管理</div>', unsafe_allow_html=True)
 with st.expander("跨月客戶與完工登記"):
-    st.caption("這裡是全部已儲存客戶，不是本月已排班名單。每月固定客戶會每月納入試排；跨月客戶則依完工日期判斷到期月份。")
+    st.caption("這裡搜尋的是全部永久客戶，包括尚未排入班表的跨月客戶；搜尋到客戶不代表已排班。")
     if saved_customers:
-        st.dataframe(pd.DataFrame([{"客戶": r["customer_key"], "頻率": r["details"].get("施工頻率", ""),
-                                    "上次完工": r.get("last_completed") or "未登記"} for r in saved_customers]),
-                     hide_index=True, use_container_width=True)
-        selected = st.selectbox("選擇完工客戶", [r["customer_key"] for r in saved_customers])
-        completed = st.date_input("實際完工日期", date.today(), key="completed_date")
-        if st.button("確認完工"):
-            try:
-                mark_completed(selected, completed.isoformat())
-                st.success("完工日期已保存")
-                st.rerun()
-            except Exception as exc:
-                st.error("儲存失敗：" + str(exc))
+        customer_lookup = st.text_input("搜尋永久客戶（包含未排班）", key="completed_customer_search",
+                                        placeholder="例如：益壽")
+        customer_matches = [
+            r for r in saved_customers
+            if not customer_lookup.strip()
+            or normalize_shop_search(customer_lookup) in normalize_shop_search(r["customer_key"])
+            or normalize_shop_search(customer_lookup) in normalize_shop_search(
+                (r.get("details") or {}).get("客戶／案場", ""))
+        ]
+        st.caption(f"找到 {len(customer_matches)} 家永久客戶")
+        if customer_matches:
+            st.dataframe(pd.DataFrame([
+                {"客戶": r["customer_key"],
+                 "頻率": (r.get("details") or {}).get("施工頻率", ""),
+                 "上次完工": r.get("last_completed") or "未登記",
+                 "最低派工人數": (r.get("details") or {}).get("最低派工人數", "1"),
+                 "施工備註": (r.get("details") or {}).get("特殊限制／備註", "")}
+                for r in customer_matches]), hide_index=True, use_container_width=True)
+            selected = st.selectbox("選擇完工客戶",
+                                    [r["customer_key"] for r in customer_matches])
+            completed = st.date_input("實際完工日期", date.today(), key="completed_date")
+            if st.button("確認完工"):
+                try:
+                    mark_completed(selected, completed.isoformat())
+                    st.success("完工日期已保存")
+                    st.rerun()
+                except Exception as exc:
+                    st.error("儲存失敗：" + str(exc))
+        else:
+            st.info("永久客戶資料庫沒有符合名稱的客戶；可試著縮短搜尋字。")
 
 # 每月固定客戶與跨月到期客戶都應列入「本月應排」；
 # 「跨月客戶與完工登記」本身是完整客戶名冊，不是已排班紀錄。
@@ -643,6 +661,18 @@ with st.sidebar:
     if unrecognized_customers:
         st.warning(f"{len(unrecognized_customers)} 家施工頻率無法辨識，請檢查客戶資料")
 
+if missing_dates:
+    with st.expander(f"跨月待確認：{len(missing_dates)} 家未登記上次完工，尚未列入本月排班"):
+        missing_keys = set(missing_dates)
+        st.caption("這些客戶仍在永久資料庫。請核對施工備註與週期，不要把預計施工月份當作已完工日期。")
+        st.dataframe(pd.DataFrame([
+            {"客戶": r["customer_key"],
+             "施工頻率": (r.get("details") or {}).get("施工頻率", ""),
+             "施工備註": (r.get("details") or {}).get("特殊限制／備註", ""),
+             "最低派工人數": (r.get("details") or {}).get("最低派工人數", "1")}
+            for r in saved_customers if r["customer_key"] in missing_keys
+        ]), hide_index=True, use_container_width=True)
+
 summary_cols = st.columns(3)
 with summary_cols[0]:
     st.metric("每月固定客戶", f"{len(monthly_customers)} 家")
@@ -661,7 +691,8 @@ else:
     st.success(f"資料庫已有 {len(saved_customers)} 家客戶")
     with st.expander("查看及修改客戶資料"):
         keyword = st.text_input("搜尋客戶名稱", key="customer_search")
-        matching = [r for r in saved_customers if keyword.strip() in r["customer_key"]]
+        matching = [r for r in saved_customers
+                    if normalize_shop_search(keyword) in normalize_shop_search(r["customer_key"])]
         if matching:
             chosen = st.selectbox("選擇客戶", [r["customer_key"] for r in matching], key="customer_edit_key")
             selected_record = next(r for r in matching if r["customer_key"] == chosen)
@@ -712,6 +743,9 @@ if source == "已儲存客戶（不用上傳）":
     )
     if monthly_only and due:
         st.caption("如要同時安排跨月到期客戶，請取消上方「本次只排每月固定客戶」勾選。")
+    if missing_dates:
+        st.warning(f"另有 {len(missing_dates)} 家跨月客戶尚未登記上次完工，未判定本月是否應排。"
+                   "請到上方「跨月待確認」核對；這些客戶沒有從資料庫消失。")
     if selected_customers:
         with st.expander(f"查看 {month:%Y/%m} 本次應排的 {len(selected_customers)} 家客戶"):
             preview = pd.DataFrame(selected_customers).copy()
@@ -916,10 +950,51 @@ if "schedule_result" in st.session_state:
             if not pending_found.empty:
                 st.warning(f"另有 {len(pending_found)} 筆待排／待確認")
                 st.dataframe(pending_found, use_container_width=True, hide_index=True)
+            # Search the permanent customer registry too. A customer with no
+            # scheduled visits must still be findable by name.
+            matching_customers = [
+                r for r in saved_customers
+                if normalize_shop_search(keyword) in normalize_shop_search(r["customer_key"])
+                or normalize_shop_search(keyword) in normalize_shop_search(
+                    (r.get("details") or {}).get("客戶／案場", ""))
+            ]
+            if matching_customers:
+                st.info(f"永久客戶資料庫另找到 {len(matching_customers)} 家（不代表已排入班表）")
+                registry_rows = []
+                for r in matching_customers:
+                    details = r.get("details") or {}
+                    last = parse_date(r.get("last_completed"))
+                    freq = details.get("施工頻率", "")
+                    if frequency(freq):
+                        status = "每月固定客戶；請查看是否已產生本月班表"
+                    elif cycle_months(freq) and last is None:
+                        status = "跨月客戶，尚未登記上次完工；本月是否到期需確認"
+                        if monthly_only:
+                            status += "；目前只排每月固定客戶"
+                    elif cycle_months(freq):
+                        months_since = elapsed_months(last, month)
+                        status = ("本月週期到期" if months_since >= cycle_months(freq)
+                                  and months_since % cycle_months(freq) == 0
+                                  else "依完工日期計算，本月尚未到期")
+                        if monthly_only:
+                            status += "；目前只排每月固定客戶"
+                    else:
+                        status = "施工頻率尚無法辨識"
+                    registry_rows.append({
+                        "客戶": r["customer_key"], "施工頻率": freq,
+                        "上次完工": r.get("last_completed") or "未登記",
+                        "本月狀態": status,
+                        "最低派工人數": details.get("最低派工人數", "1"),
+                        "施工備註": details.get("特殊限制／備註", "")
+                    })
+                st.dataframe(pd.DataFrame(registry_rows), hide_index=True, use_container_width=True)
             if lookup_failures:
                 st.warning(f"部分歷史月份無法查詢（{len(lookup_failures)} 個），結果可能不完整。")
             if found.empty and pending_found.empty:
-                if search_all_months and configured() and not lookup_failures:
+                if matching_customers:
+                    st.warning("查得到這家永久客戶，但目前搜尋的月份沒有已排班或待排紀錄。"
+                               "請檢查上次完工日期、施工頻率及是否勾選「只排每月固定客戶」。")
+                elif search_all_months and configured() and not lookup_failures:
                     st.info(f"已查詢 {len(searched_months)} 個月份，沒有符合的店家；請嘗試縮短關鍵字。")
                 else:
                     st.info("目前查詢範圍沒有符合的店家；請確認月份、資料庫連線或縮短關鍵字。")
