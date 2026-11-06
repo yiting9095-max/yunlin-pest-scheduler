@@ -7,20 +7,130 @@ from calendar_view import show_calendar
 from schedule_store import configured, load_month, save_month, list_months, load_customers, upsert_customers, mark_completed
 from schedule_repair import rescue_pending, pending_reason
 
-st.set_page_config(page_title="耘箖環衛｜智慧排班", layout="wide")
-st.title("耘箖環衛｜智慧排班")
-st.caption("鄰近區域排班：水林／北港／新港可同日安排，優先補足低工時師傅。鄰近區域暫留至少 45 分鐘、其他跨區至少 90 分鐘，請依實際地址核對。")
-files = st.file_uploader("一次匯入多個客戶 Excel（.xlsx）或 CSV", type=["xlsx", "csv"], accept_multiple_files=True)
+st.set_page_config(
+    page_title="耘箖環衛｜智慧排班",
+    page_icon="🌿",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+# 純視覺樣式：不改動排班邏輯、資料庫操作或任何控制項的 key。
+st.markdown("""<style>
+:root {
+  --yl-ink: #20332F;
+  --yl-muted: #667B75;
+  --yl-green: #157566;
+  --yl-border: #E1E9E5;
+  --yl-surface: #FFFFFF;
+  --yl-bg: #F6F9F7;
+}
+html, body, [data-testid="stApp"] {
+  font-family: "Noto Sans TC", "Microsoft JhengHei", -apple-system, BlinkMacSystemFont, sans-serif;
+  color: var(--yl-ink);
+}
+[data-testid="stAppViewContainer"] {background: var(--yl-bg);}
+[data-testid="stHeader"] {background: rgba(246, 249, 247, 0.95);}
+.block-container {max-width: 1320px; padding-top: 1.8rem; padding-bottom: 4rem;}
+section[data-testid="stSidebar"] {
+  background: #FFFFFF;
+  border-right: 1px solid var(--yl-border);
+}
+section[data-testid="stSidebar"] > div {background: #FFFFFF;}
+h1, h2, h3 {letter-spacing: -.025em; color: var(--yl-ink);}
+h2, h3 {font-weight: 700;}
+[data-testid="stWidgetLabel"] label {font-weight: 600; color: #354A44;}
+[data-testid="stCaptionContainer"] {color: var(--yl-muted);}
+[data-testid="stExpander"] {
+  background: var(--yl-surface);
+  border: 1px solid var(--yl-border);
+  border-radius: 14px;
+  overflow: hidden;
+}
+[data-testid="stMetric"] {
+  background: var(--yl-surface);
+  border: 1px solid var(--yl-border);
+  border-radius: 16px;
+  padding: 18px 20px;
+  box-shadow: 0 3px 14px rgba(24, 63, 48, .035);
+}
+[data-testid="stMetricLabel"] {color: var(--yl-muted);}
+[data-testid="stMetricValue"] {color: var(--yl-ink); font-weight: 750;}
+[data-testid="stDataFrame"], [data-testid="stDataEditor"] {
+  border: 1px solid var(--yl-border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+[data-testid="stFileUploader"] section {
+  background: #FBFDFC;
+  border: 1px dashed #AFC9BF;
+  border-radius: 12px;
+}
+div.stButton > button, div.stDownloadButton > button, [data-testid="stFormSubmitButton"] button {
+  border-radius: 10px;
+  font-weight: 650;
+  min-height: 2.65rem;
+  transition: background .15s ease, border-color .15s ease;
+}
+div.stButton > button[kind="primary"], [data-testid="stFormSubmitButton"] button[kind="primary"] {
+  background: var(--yl-green);
+  border-color: var(--yl-green);
+  color: #FFFFFF;
+}
+div.stButton > button[kind="primary"]:hover,
+[data-testid="stFormSubmitButton"] button[kind="primary"]:hover {
+  background: #105E52;
+  border-color: #105E52;
+}
+[data-testid="stAlert"] {border-radius: 12px;}
+[data-testid="stTextInput"] input, [data-testid="stNumberInput"] input {
+  border-radius: 9px;
+}
+.yl-hero {
+  background: linear-gradient(112deg, #FFFFFF 0%, #F1F8F4 100%);
+  border: 1px solid #E0EBE5;
+  border-radius: 20px;
+  padding: 29px 34px 27px;
+  margin-bottom: 28px;
+  box-shadow: 0 5px 24px rgba(20, 72, 55, .035);
+}
+.yl-eyebrow {
+  font-size: .74rem; font-weight: 800; letter-spacing: .14em;
+  color: #418574; margin-bottom: 10px;
+}
+.yl-hero h1 {
+  font-size: clamp(1.7rem, 3vw, 2.4rem);
+  line-height: 1.3; margin: 0 0 9px; font-weight: 800;
+}
+.yl-hero p {font-size: .95rem; color: #62776E; margin: 0; line-height: 1.75;}
+.yl-section-label {
+  font-size: 1.12rem; font-weight: 800; color: var(--yl-ink);
+  margin: 28px 0 14px; padding-bottom: 10px;
+  border-bottom: 1px solid var(--yl-border);
+}
+.yl-section-label span {
+  display: inline-block; margin-right: 10px; color: var(--yl-green);
+  font-size: .85rem; letter-spacing: .08em;
+}
+@media (max-width: 700px) {
+  .block-container {padding: 1rem .9rem 3rem;}
+  .yl-hero {padding: 22px 20px; border-radius: 15px; margin-bottom: 18px;}
+  .yl-section-label {margin-top: 20px;}
+  [data-testid="stMetric"] {padding: 12px;}
+}
+</style>""", unsafe_allow_html=True)
+
+st.markdown("""
+<div class="yl-hero">
+  <div class="yl-eyebrow">YUNLIN ENVIRONMENTAL · WORKSPACE</div>
+  <h1>耘箖環衛｜智慧排班</h1>
+  <p>從固定客戶、跨月週期到師傅行事曆，讓每個月份的工作安排更清楚。</p>
+</div>
+""", unsafe_allow_html=True)
+
 if "selected_month_date" not in st.session_state:
     st.session_state["selected_month_date"] = date(2026, 11, 1)
-
-# Streamlit sidebar can be moved to the right with CSS; records remain in Supabase.
-st.markdown("""<style>
-section[data-testid="stSidebar"] {left: auto !important; right: 0 !important;}
-section[data-testid="stSidebar"] > div {border-left: 1px solid #e5e7eb;}
-</style>""", unsafe_allow_html=True)
 with st.sidebar:
-    st.header("📚 排班紀錄")
+    st.header("排班紀錄")
     st.caption("已儲存月份，可直接點選查看，不必下載 Excel。")
     if configured():
         try:
@@ -28,7 +138,7 @@ with st.sidebar:
             if history:
                 for entry in history:
                     saved_month = entry["month"]
-                    if st.button("📅 " + saved_month, key="history_" + saved_month, use_container_width=True):
+                    if st.button("查看 " + saved_month, key="history_" + saved_month, use_container_width=True):
                         st.session_state["selected_month_date"] = date.fromisoformat(saved_month + "-01")
                         st.rerun()
             else:
@@ -39,30 +149,40 @@ with st.sidebar:
         st.info("請先完成 Supabase 連線，才能保留排班紀錄。")
     st.caption("目前每個月份保留最新一份班表；重新試排會覆蓋該月舊版。")
 
-# 直接切換月份；左側歷史紀錄只列出已儲存月份，不代表其他月份不能排。
-month_buttons = st.columns(2)
-with month_buttons[0]:
-    if st.button("◀ 上個月", key="month_prev"):
+# 月份切換保留原本的 session_state key，避免影響歷史班表載入。
+st.markdown('<div class="yl-section-label"><span>01</span>選擇排班月份</div>', unsafe_allow_html=True)
+month_prev_col, month_date_col, month_next_col = st.columns([1, 1.8, 1])
+with month_prev_col:
+    if st.button("◀ 上個月", key="month_prev", use_container_width=True):
         current = st.session_state["selected_month_date"].replace(day=1)
         st.session_state["selected_month_date"] = (current - timedelta(days=1)).replace(day=1)
         st.rerun()
-with month_buttons[1]:
-    if st.button("下個月 ▶", key="month_next"):
+with month_date_col:
+    month = st.date_input("排程月份", key="selected_month_date",
+                          help="可選擇任何月份，例如 2026/12/01；不必先在左側找到該月份。")
+with month_next_col:
+    if st.button("下個月 ▶", key="month_next", use_container_width=True):
         current = st.session_state["selected_month_date"].replace(day=1)
         st.session_state["selected_month_date"] = (current.replace(day=28) + timedelta(days=4)).replace(day=1)
         st.rerun()
-month = st.date_input("排程月份", key="selected_month_date",
-                      help="可選擇任何月份，例如 2026/12/01；不必先在左側找到該月份。")
-st.caption(f"目前要排：{month:%Y 年 %m 月}。左側只顯示已儲存的班表；新月份請先選月份，再按下方產生試排班。")
-buffer = st.number_input("兩案間交通緩衝（分鐘）", min_value=0, max_value=180, value=30, step=5)
-max_jobs = st.number_input("每位師傅每日最多案數", min_value=1, max_value=10, value=10)
+st.caption(f"目前選擇 {month:%Y 年 %m 月}。新月份不需要先建立歷史紀錄，可直接產生班表。")
 monthly_only = st.checkbox("本次只排每月固定客戶（暫不安排跨月客戶）", value=True)
-leave = {}
-cols = st.columns(4)
-for i, tech in enumerate("ABCD"):
-    raw = cols[i].text_input(f"{tech} 師傅休假日", placeholder="2026-11-12,2026-11-20")
-    leave[tech] = {x.strip() for x in raw.split(",") if x.strip()}
-st.info("週一至週五 08:00–17:00；11:00–14:30 保留至少 30 分鐘午休。同區域優先、鄰近區域可跨區，交通緩衝僅為估算，未排入案件列待排。")
+with st.expander("進階排班設定｜交通緩衝、每日案數、師傅休假"):
+    settings_left, settings_right = st.columns(2)
+    with settings_left:
+        buffer = st.number_input("兩案間交通緩衝（分鐘）", min_value=0, max_value=180, value=30, step=5)
+    with settings_right:
+        max_jobs = st.number_input("每位師傅每日最多案數", min_value=1, max_value=10, value=10)
+    st.caption("師傅休假日請以 YYYY-MM-DD 填寫，多個日期用逗號分隔。")
+    leave = {}
+    cols = st.columns(4)
+    for i, tech in enumerate("ABCD"):
+        raw = cols[i].text_input(f"{tech} 師傅休假日", placeholder="2026-11-12,2026-11-20")
+        leave[tech] = {x.strip() for x in raw.split(",") if x.strip()}
+with st.expander("查看排班規則與交通時間說明"):
+    st.write("週一至週五 08:00–17:00；11:00–14:30 保留至少 30 分鐘午休。")
+    st.write("同區域優先、鄰近區域可跨區；水林／北港／新港可同日安排，優先補足低工時師傅。")
+    st.write("鄰近區域暫留至少 45 分鐘、其他跨區至少 90 分鐘。交通緩衝僅為估算，正式派工請核對實際地址；未排入案件列入待排。")
 
 def allowed_days(value):
     text = str(value).strip()
@@ -362,7 +482,8 @@ if configured():
     except Exception as exc:
         st.warning("跨月資料庫尚未啟用，請建立 customer_cycles 資料表：" + str(exc))
 
-with st.expander("🔁 跨月客戶與完工登記"):
+st.markdown('<div class="yl-section-label"><span>02</span>客戶與完工管理</div>', unsafe_allow_html=True)
+with st.expander("跨月客戶與完工登記"):
     st.caption("這裡是全部已儲存客戶，不是本月已排班名單。每月固定客戶會每月納入試排；跨月客戶則依完工日期判斷到期月份。")
     if saved_customers:
         st.dataframe(pd.DataFrame([{"客戶": r["customer_key"], "頻率": r["details"].get("施工頻率", ""),
@@ -408,18 +529,25 @@ for record in saved_customers:
 monthly_visits_total = sum(frequency(r.get("施工頻率", "")) for r in monthly_customers)
 with st.sidebar:
     st.divider()
-    st.subheader(f"📅 {month:%Y/%m} 應排提醒")
-    st.write(f"每月固定：{len(monthly_customers)} 家／{monthly_visits_total} 趟")
-    st.write(f"跨月本月到期：{len(due)} 家")
-    st.write(f"本月應排合計：{len(monthly_customers) + len(due)} 家")
+    st.subheader(f"{month:%Y/%m} 應排提醒")
+    st.write(f"每月固定 {len(monthly_customers)} 家 · {monthly_visits_total} 趟")
+    st.write(f"跨月到期 {len(due)} 家")
     if monthly_only and due:
-        st.caption("目前勾選只排每月固定客戶，跨月到期案件暫不加入。")
+        st.caption("目前只排每月固定客戶，跨月到期案件暫不加入。")
     if missing_dates:
         st.info(f"{len(missing_dates)} 家跨月客戶尚無完工日期且非首次排班月；不會擅自推進週期")
     if unrecognized_customers:
         st.warning(f"{len(unrecognized_customers)} 家施工頻率無法辨識，請檢查客戶資料")
 
-st.subheader("🏢 永久客戶資料庫")
+summary_cols = st.columns(3)
+with summary_cols[0]:
+    st.metric("每月固定客戶", f"{len(monthly_customers)} 家")
+with summary_cols[1]:
+    st.metric("跨月本月到期", f"{len(due)} 家")
+with summary_cols[2]:
+    st.metric("本月應排合計", f"{len(monthly_customers) + len(due)} 家")
+
+st.subheader("永久客戶資料庫")
 st.caption("第一次匯入 Excel 後，按「儲存客戶到資料庫」。以後直接選「已儲存客戶」排班，不用重新上傳。")
 if not configured():
     st.warning("永久客戶資料庫需要 Supabase 連線。")
@@ -453,8 +581,12 @@ else:
                     except Exception as exc:
                         st.error("更新失敗：" + str(exc))
 
+st.markdown('<div class="yl-section-label"><span>03</span>建立本月排班</div>', unsafe_allow_html=True)
 source = st.radio("本次排班資料來源", ["已儲存客戶（不用上傳）", "本次上傳的 Excel"],
                   horizontal=True, index=0 if saved_customers else 1)
+with st.expander("匯入 Excel／CSV｜新增或更新客戶時使用"):
+    files = st.file_uploader("一次匯入多個客戶 Excel（.xlsx）或 CSV",
+                             type=["xlsx", "csv"], accept_multiple_files=True)
 stored_df = pd.DataFrame([dict(r.get("details") or {}) for r in saved_customers]) if saved_customers else pd.DataFrame()
 if not stored_df.empty:
     completed_lookup = {r["customer_key"]: r.get("last_completed") for r in saved_customers}
@@ -468,7 +600,7 @@ if not stored_df.empty:
 # 將「永久客戶資料庫」的應排名單和產生按鈕放在一起；
 # 不必重新上傳 Excel，且每月固定客戶不依賴上次完工日期。
 if source == "已儲存客戶（不用上傳）":
-    st.subheader(f"📋 {month:%Y 年 %m 月} 待產生排班")
+    st.subheader(f"{month:%Y 年 %m 月} 待產生排班")
     selected_customers = monthly_customers if monthly_only else monthly_customers + due
     st.info(
         f"永久資料庫：每月固定 {len(monthly_customers)} 家（{monthly_visits_total} 趟），"
@@ -628,8 +760,9 @@ if not files and due and not monthly_only and source != "已儲存客戶（不�
             st.error("儲存失敗：" + str(exc))
 
 if "schedule_result" in st.session_state:
+        st.markdown('<div class="yl-section-label"><span>04</span>班表與查詢</div>', unsafe_allow_html=True)
         scheduled, pending = st.session_state["schedule_result"]
-        st.subheader("🔎 搜尋店家排班")
+        st.subheader("搜尋店家排班")
         search_shop = st.text_input("輸入店家名稱（可輸入部分名稱）", key="shop_search", placeholder="例如：全聯")
         search_all_months = st.checkbox("搜尋所有已儲存月份（不限目前月份）", value=True, key="shop_search_all")
         if search_shop.strip():
