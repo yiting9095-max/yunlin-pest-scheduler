@@ -307,6 +307,9 @@ def normalize_shop_search(value):
     """店家搜尋忽略全半形、空白、常見標點差異。"""
     import unicodedata
     normalized = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    # 原始客戶名「崙背山侖壽司」與常見搜尋字「山崙壽司」需視為同一家。
+    # 只在搜尋比對時統一異體／誤植字，不修改資料庫中的正式店名。
+    normalized = normalized.translate(str.maketrans({"崙": "侖", "崘": "侖"}))
     return "".join(ch for ch in normalized if not ch.isspace() and ch not in "／/-_.,，。()（）·•")
 
 
