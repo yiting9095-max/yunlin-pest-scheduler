@@ -67,6 +67,11 @@ def rescue_pending(unplaced, occupied, scheduled, dates, days_off, travel, limit
     remaining = []
     for job in sorted(unplaced, key=lambda j: (-j["visit"], j["pref"] is None,
                                                 len(j["techs"]), len(j["permitted"]), j["order"])):
+        # Relocation currently supports single-technician jobs only.
+        # Never create an understaffed team visit during the rescue pass.
+        if job.get("min_staff", 1) > 1:
+            remaining.append(job)
+            continue
         placed = False
         attempts = 0
         for day in dates:
@@ -92,6 +97,10 @@ def rescue_pending(unplaced, occupied, scheduled, dates, days_off, travel, limit
                     if len(blockers) != 1:
                         continue
                     blocker = blockers[0]
+                    # A two-person visit occupies two technicians. Moving only
+                    # one of them would leave an invalid, partially booked crew.
+                    if blocker["job"].get("min_staff", 1) > 1:
+                        continue
                     appointments.remove(blocker)
                     if not _fits(job, day, tech, begin, appointments, days_off, travel,
                                  limit, area_relation, lunch_possible, end_minutes):
@@ -131,6 +140,9 @@ def rescue_pending(unplaced, occupied, scheduled, dates, days_off, travel, limit
 
 def pending_reason(job, dates, occupied, days_off, limit, end_minutes=1020):
     """Give a defensible primary reason, rather than claiming a generic conflict."""
+    if job.get("min_staff", 1) > 1:
+        return ("需要至少兩位師傅同時施工，現有時段無法安排",
+                "請確認兩位師傅共同空檔；不可改成單人施工")
     if job["duration"] > 360:
         return "施工工時過長，無法保留30分鐘午休", "請確認預估工時是否正確"
     if job["pref"] is not None and (job["pref"] < 480 or job["pref"] + job["duration"] > end_minutes):
