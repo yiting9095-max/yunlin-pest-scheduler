@@ -22,8 +22,12 @@ def validate_schedule(df, days_off, travel, limit, end_minutes=1020):
         return issues
     if "店家" in df.columns and "日期" in df.columns:
         songchuan = df[df["店家"].fillna("").astype(str).str.startswith("松川精密")]
-        if not songchuan.empty and songchuan["日期"].astype(str).nunique() > 1:
-            issues.append("松川精密同月份各據點必須安排在同一天，不能分散到不同日期")
+        if not songchuan.empty:
+            if songchuan["日期"].astype(str).nunique() > 1:
+                issues.append("松川精密同月份各據點必須安排在同一天，不能分散到不同日期")
+            crews = [frozenset(team_members(row)) for _, row in songchuan.iterrows()]
+            if any(len(crew) != 2 for crew in crews) or len(set(crews)) != 1:
+                issues.append("松川精密整月只能由同一組兩位師傅施工，不可分成兩組四人")
     expanded = []
     for i, r in df.iterrows():
         try:
