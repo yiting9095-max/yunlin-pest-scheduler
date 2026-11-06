@@ -1,8 +1,8 @@
 """Atomic same-day scheduling for 松川精密 campus visits.
 
 All due Songchuan visits are booked on one date or none are booked. A visit
-reserves two technicians. Different campus rooms may be worked on back-to-back;
-no inter-site travel is required within the same factory compound.
+reserves two technicians. Different campus rooms may be worked on consecutively with a five-minute
+on-site transfer allowance rather than inter-city travel.
 """
 from itertools import combinations
 
@@ -15,7 +15,7 @@ def plan_songchuan_day(jobs, dates, days_off, end_minutes=1020):
     """Return [(job, day, (tech1, tech2), begin, finish)] or None.
 
     The 08:00-10:00 preference is kept whenever possible. When seven
-    40-minute rooms require four technicians, the last room can end at 10:40
+    40-minute rooms require four technicians, the last room can end at 10:55
     so all work remains on the same day. Never extend beyond 11:00 without
     explicit change of the customer time window.
     """
@@ -64,7 +64,7 @@ def plan_songchuan_day(jobs, dates, days_off, end_minutes=1020):
                     break
                 finish, begin, pair = min(options)
                 planned.append((job, day, pair, begin, finish))
-                next_start[pair] = finish
+                next_start[pair] = finish + 5  # Walk between campus rooms/floors
             if len(planned) == len(ordered):
                 return planned
     return None
