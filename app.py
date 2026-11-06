@@ -372,6 +372,16 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
             continue
         area = str(row.get("區域", "")).strip()
         pref = minutes(row.get("建議施工時間", ""))
+        open_from, open_until, time_note = time_bounds(
+            row.get("建議施工時間", ""), duration, end_minutes)
+        if time_note:
+            pending.append({"店家": name, "原因": time_note,
+                            "建議處理": str(row.get("建議施工時間", ""))})
+            continue
+        if open_until - open_from < duration:
+            pending.append({"店家": name, "原因": "客戶允許時段短於施工工時",
+                            "建議處理": str(row.get("建議施工時間", ""))})
+            continue
         permitted = allowed_days(row.get("可施工星期", ""))
         fixed_tech = str(row.get("指定防治師", "")).strip().upper()
         techs = [fixed_tech] if fixed_tech in "ABCD" and fixed_tech else list("ABCD")
@@ -380,7 +390,8 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
             latest = end if visit == count - 1 else (visit + 1) * (end // count) + 5
             jobs.append({
                 "name": name, "area": area, "duration": duration,
-                "pref": pref, "permitted": permitted, "techs": techs,
+                "pref": pref, "open_from": open_from, "open_until": open_until,
+                "permitted": permitted, "techs": techs,
                 "visit": visit + 1, "earliest": earliest, "latest": latest,
                 "order": order,
             })
@@ -397,11 +408,11 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
             cursor = max(cursor, min(finish, 870))
         return 870 - cursor >= 30
 
-    def available_slots(appointments, duration, pref):
-        slots = [pref] if pref is not None else range(480, end_minutes + 1 - duration, 15)
+    def available_slots(appointments, duration, pref, open_from, open_until):
+        slots = [pref] if pref is not None else range(open_from, min(end_minutes, open_until) + 1 - duration, 15)
         for begin in slots:
             finish = begin + duration
-            if begin < 480 or finish > end_minutes:
+            if begin < open_from or finish > min(end_minutes, open_until):
                 continue
             if any(not (finish + travel <= item["begin"] or
                         begin >= item["finish"] + travel) for item in appointments):
@@ -440,7 +451,8 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
                     relation = area_relation(other_area, job["area"])
                     return max(travel, 90 if relation == 2 else 45 if relation == 1 else 0)
 
-                for begin, finish in available_slots(appointments, job["duration"], job["pref"]):
+                for begin, finish in available_slots(appointments, job["duration"], job["pref"],
+                                                     job["open_from"], job["open_until"]):
                     if any(not (finish + gap_for(item["area"]) <= item["begin"] or
                                 begin >= item["finish"] + gap_for(item["area"])) for item in appointments):
                         continue
