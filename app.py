@@ -211,6 +211,44 @@ def minutes(value):
     hour, minute = int(match.group(1)), int(match.group(2))
     return hour * 60 + minute if hour < 24 and minute < 60 else None
 
+def time_bounds(value, duration, end_minutes):
+    """保守辨識單一時間、時間範圍及「某時後」；不明確者不擅自假定可施工。"""
+    import re
+    raw = str(value or "").strip()
+    if not raw or raw in ("彈性", "不限", "不指定", "nan", "None"):
+        return 480, end_minutes, ""
+    if "投藥" in raw and ("噴藥" in raw or "消毒" in raw):
+        # 每月投藥與隔月噴藥是不同服務，不能讓單次排班偷選其中一個時間。
+        return None, None, "複合施工項目有不同時段，請確認本次應安排哪個時段"
+    pattern = r"(?<![\d:])(\d{1,2}):(\d{2})(?::\d{2})?(?!\d)"
+    clock_values = []
+    for match in re.finditer(pattern, raw):
+        hour, minute = int(match.group(1)), int(match.group(2))
+        if hour > 23 or minute > 59:
+            return None, None, "施工時段格式無法辨識"
+        clock_values.append(hour * 60 + minute)
+    if not clock_values:
+        return 480, end_minutes, ""
+    if len(clock_values) > 2:
+        return None, None, "有多組施工時段，需人工確認"
+    if len(clock_values) == 1:
+        value_minutes = clock_values[0]
+        if any(part in raw for part in ("後", "以後", "之後")):
+            return value_minutes, end_minutes, ""
+        if "前" in raw:
+            return 480, value_minutes, ""
+        if minutes(raw) is not None:
+            return value_minutes, value_minutes + duration, ""
+        return None, None, "施工時段的文字備註需人工確認"
+    first, last = clock_values
+    if first > last:
+        return None, None, "施工時段起訖順序有誤"
+    # 多組時段不連續，不能把中間不能施工的時間視為可用。
+    if "\n" in raw or "，" in raw or "," in raw:
+        return None, None, "有多組可施工時段，需人工確認"
+    return first, last, ""
+
+
 def normalized_frequency(value):
     s = str(value).strip().replace(" ", "").replace("　", "").replace("個", "")
     for old, new in (("壹", "一"), ("貳", "二"), ("參", "三"), ("兩", "二"), ("１", "1"), ("２", "2"), ("３", "3"), ("６", "6")):
