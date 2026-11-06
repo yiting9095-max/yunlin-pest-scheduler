@@ -2,8 +2,9 @@
 from datetime import date, timedelta, datetime
 import pandas as pd
 import streamlit as st
+from team_rules import required_staff, team_members
 
-FIELDS = ["日期", "師傅", "開始", "結束", "區域", "店家", "第幾次"]
+FIELDS = ["日期", "師傅", "協作師傅", "開始", "結束", "區域", "店家", "第幾次"]
 
 def _minutes(value):
     try:
@@ -15,31 +16,49 @@ def _minutes(value):
         return None
 
 def validate_schedule(df, days_off, travel, limit, end_minutes=1020):
+    """Validate every technician occupied by a visit, including its assistant."""
     issues = []
     if df.empty:
         return issues
+    expanded = []
     for i, r in df.iterrows():
         try:
             day = date.fromisoformat(str(r["日期"])[:10])
-        except ValueError:
+        except (ValueError, TypeError):
             issues.append(f"第 {i+1} 列：日期格式錯誤")
             continue
-        tech = str(r["師傅"]).strip().upper()
-        start, end = _minutes(r["開始"]), _minutes(r["結束"])
-        if tech not in "ABCD" or len(tech) != 1:
-            issues.append(f"第 {i+1} 列：師傅須為 A、B、C、D")
+        members = team_members(r)
+        raw_assistant = str(r.get("協作師傅", "") or "").strip().upper()
+        if (not members or any(t not in "ABCD" or len(t) != 1 for t in members)
+                or (raw_assistant and raw_assistant not in ("NAN", "NONE")
+                    and raw_assistant == str(r["師傅"]).strip().upper())):
+            issues.append(f"第 {i+1} 列：師傅與協作師傅須為不同的 A、B、C、D")
             continue
-        if day.weekday() >= 5 or day.isoformat() in days_off[tech]:
-            issues.append(f"第 {i+1} 列：師傅休假或週末")
+        if len(members) < required_staff(r.get("店家", "")):
+            issues.append(f"第 {i+1} 列：{r.get('店家', '')} 每次施工至少需兩位師傅")
+        start, end = _minutes(r["開始"]), _minutes(r["結束"])
         if start is None or end is None or start >= end or start < 480 or end > end_minutes:
             end_label = f"{end_minutes//60:02d}:{end_minutes%60:02d}"
             issues.append(f"第 {i+1} 列：工時超出 08:00–{end_label}")
-    for (day, tech), g in df.groupby(["日期", "師傅"], dropna=False):
+            continue
+        for tech in members:
+            if day.weekday() >= 5 or day.isoformat() in days_off.get(tech, set()):
+                issues.append(f"第 {i+1} 列：{tech} 師傅休假或週末")
+            expanded.append({"日期": day.isoformat(), "師傅": tech,
+                             "開始": r["開始"], "結束": r["結束"],
+                             "區域": r["區域"], "店家": r["店家"]})
+    if not expanded:
+        return issues
+    occupied = pd.DataFrame(expanded)
+    for (day, tech), g in occupied.groupby(["日期", "師傅"], dropna=False):
         if len(g) > limit:
             issues.append(f"{day} {tech}：超過每日 {limit} 案")
         if g["區域"].nunique() > 1:
             issues.append(f"{day} {tech}：跨區域施工，請檢查交通")
-        appointments = sorted([( _minutes(r["開始"]), _minutes(r["結束"]), r["店家"]) for _, r in g.iterrows() if _minutes(r["開始"]) is not None and _minutes(r["結束"]) is not None])
+        appointments = sorted(
+            [(_minutes(r["開始"]), _minutes(r["結束"]), r["店家"])
+             for _, r in g.iterrows()]
+        )
         for prev, nxt in zip(appointments, appointments[1:]):
             if nxt[0] < prev[1] + travel:
                 issues.append(f"{day} {tech}：{prev[2]} → {nxt[2]} 時段重疊或交通緩衝不足")
@@ -68,19 +87,27 @@ def show_calendar(df, days_off, travel, limit, end_minutes=1020):
                 if today.empty:
                     st.caption("無排程")
                 for _, r in today.iterrows():
-                    st.info(f"**{r['開始']}–{r['結束']}｜{r['師傅']} 師傅**\n\n{r['區域']} · {r['店家']}")
+                    crew = "＋".join(team_members(r))
+                    st.info(f"**{r['開始']}–{r['結束']}｜{crew} 師傅**\n\n{r['區域']} · {r['店家']}")
     else:
         for tech in "ABCD":
             st.markdown(f"**{tech} 師傅**")
             week_end = selected + timedelta(days=5)
-            subset = df[(df["師傅"] == tech) & (df["日期"].astype(str) >= selected.isoformat()) & (df["日期"].astype(str) < week_end.isoformat())]
+            assistants = df["協作師傅"] if "協作師傅" in df.columns else pd.Series("", index=df.index)
+            subset = df[((df["師傅"] == tech) | (assistants == tech)) &
+                        (df["日期"].astype(str) >= selected.isoformat()) &
+                        (df["日期"].astype(str) < week_end.isoformat())]
             if subset.empty:
                 st.caption("本週無排程")
             else:
                 st.dataframe(subset.sort_values(["日期", "開始"]), use_container_width=True, hide_index=True)
     st.subheader("手動修改排班")
-    st.caption("可修改日期、師傅、開始／結束時間；修改後自動檢查衝突，無衝突時自動儲存到歷史月份。")
-    edited = st.data_editor(df[FIELDS].copy(), num_rows="fixed", use_container_width=True, hide_index=True, key="calendar_editor")
+    st.caption("可修改日期、師傅、協作師傅、開始／結束時間；雙人案件兩位師傅須同時有空檔，不能刪除協作人員。")
+    editable = df.copy()
+    if "協作師傅" not in editable.columns:
+        editable["協作師傅"] = ""
+    editable["協作師傅"] = editable["協作師傅"].fillna("")
+    edited = st.data_editor(editable[FIELDS].copy(), num_rows="fixed", use_container_width=True, hide_index=True, key="calendar_editor")
     issues = validate_schedule(edited, days_off, travel, limit, end_minutes)
     if issues:
         st.error(f"發現 {len(issues)} 項排班衝突，請先修正")
