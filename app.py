@@ -110,10 +110,10 @@ def customer_key(row):
 
 def frequency(value):
     s = normalized_frequency(value)
-    if s in ("每月", "每月一次", "每月1次", "每一月一次"): return 1
-    if any(x in s for x in ("每月三次", "每月3次")): return 3
-    if any(x in s for x in ("每月二次", "每月2次")): return 2
-    if any(x in s for x in ("每月一次", "每月1次")): return 1
+    if s in ("每月", "每月一次", "每月1次", "每一月一次", "一月一次", "一月1次"): return 1
+    if any(x in s for x in ("每月三次", "每月3次", "一月三次", "一月3次")): return 3
+    if any(x in s for x in ("每月二次", "每月2次", "一月二次", "一月2次")): return 2
+    if any(x in s for x in ("每月一次", "每月1次", "一月一次", "一月1次")): return 1
     return 0
 
 # 鄰近區域群組為排班啟發式規則，並非即時導航路程。
