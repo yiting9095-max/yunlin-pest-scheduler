@@ -396,12 +396,49 @@ if not stored_df.empty:
     if "_首次排班月份" not in stored_df.columns:
         stored_df["_首次排班月份"] = month_key
 
+LEGACY_COLUMNS = ["客戶編號", "客戶／案場", "地址", "地址查詢狀態", "區域", "防治項目", "施工頻率", "可施工星期", "原始施工時間"]
+
+def import_customer_sheet(uploaded):
+    """支援標準欄名表及舊版九欄、無標題的排班時間表。"""
+    is_excel = uploaded.name.lower().endswith(".xlsx")
+    raw = (pd.read_excel(uploaded, header=None, dtype=str, engine="openpyxl")
+           if is_excel else pd.read_csv(uploaded, header=None, dtype=str, encoding="utf-8-sig"))
+    raw = raw.fillna("")
+    if raw.empty:
+        return pd.DataFrame()
+    first = [str(x).strip() for x in raw.iloc[0].tolist()]
+    if {"客戶／案場", "施工頻率", "區域"}.issubset(set(first)):
+        raw.columns = first
+        frame = raw.iloc[1:].copy()
+    elif len(raw.columns) == 9:
+        raw.columns = LEGACY_COLUMNS
+        frame = raw.copy()
+        # 舊表最後一欄有單一時間、時間區間和文字備註；只自動採用單一 HH:MM。
+        import re
+        def single_time(value):
+            value = str(value).strip()
+            match = re.fullmatch(r"(\\d{1,2}):(\\d{2})(?::00)?", value)
+            if not match: return ""
+            hour, minute = int(match.group(1)), int(match.group(2))
+            return f"{hour:02d}:{minute:02d}" if hour < 24 and minute < 60 else ""
+        frame["建議施工時間"] = frame["原始施工時間"].map(single_time)
+        frame["預估工時(分鐘)"] = "60"
+        frame["工時來源"] = "預設60分鐘，請確認"
+    else:
+        raise ValueError("無法辨識欄位：請使用有標題的標準 Excel，或九欄無標題的排班時間表")
+    frame.columns = frame.columns.astype(str).str.strip()
+    frame = frame.fillna("")
+    frame = frame[frame["客戶／案場"].astype(str).str.strip().ne("")].copy()
+    if "預估工時(分鐘)" not in frame.columns:
+        frame["預估工時(分鐘)"] = "60"
+        frame["工時來源"] = "預設60分鐘，請確認"
+    return frame.reset_index(drop=True)
+
 if files:
     frames = []
     for uploaded in files:
         try:
-            frame = (pd.read_excel(uploaded, dtype=str, engine='openpyxl') if uploaded.name.lower().endswith('.xlsx') else pd.read_csv(uploaded, dtype=str, encoding='utf-8-sig')).fillna('')
-            frame.columns = frame.columns.astype(str).str.strip()
+            frame = import_customer_sheet(uploaded)
             frames.append((uploaded.name, frame))
         except Exception as exc:
             st.error(f'{uploaded.name} 無法讀取：{exc}')
@@ -414,6 +451,8 @@ if files:
         else:
             valid.append(frame)
             st.success(f'{filename}：讀取 {len(frame)} 筆')
+            if "工時來源" in frame.columns:
+                st.warning("這份舊格式沒有施工工時欄，暫以每案 60 分鐘匯入；請先確認工時。複雜時間備註已保留在「原始施工時間」，不會擅自設定固定開工時間。")
     if not valid:
         st.error('沒有符合必要欄位的檔案，請檢查 Excel 第一個工作表。')
         st.stop()
