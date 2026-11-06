@@ -232,6 +232,7 @@ def allocate(df, start, travel, limit, days_off):
         j["order"],
         j["visit"],
     ))
+    # 第一輪先排受限案件；第二輪再嘗試補排，避免部分案件因先後順序漏排。
     for job in jobs:
         candidates = []
         for d in dates:
@@ -274,8 +275,11 @@ def allocate(df, start, travel, limit, days_off):
                     )
                     candidates.append((score, d, tech, begin, finish))
         if not candidates:
-            pending.append({"店家": job["name"], "第幾次": job["visit"],
-                            "原因": "指定星期／時間、工時、午休、交通、區域、休假或容量衝突"})
+            reason = ("指定施工時間超出 08:00–17:00" if job["pref"] is not None and
+                      (job["pref"] < 480 or job["pref"] + job["duration"] > 1020)
+                      else "施工工時超過每日可用時間" if job["duration"] > 540
+                      else "指定星期／時段、師傅休假、午休、交通或當日容量無可用空檔")
+            pending.append({"店家": job["name"], "第幾次": job["visit"], "原因": reason})
             continue
         _, d, tech, begin, finish = min(candidates, key=lambda item: item[0])
         occupied[(d, tech)].append({
