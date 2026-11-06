@@ -202,11 +202,14 @@ def allowed_days(value):
     return found if found else set(range(5))
 
 def minutes(value):
-    try:
-        parts = str(value).strip().split(":")
-        return int(parts[0]) * 60 + int(parts[1])
-    except (ValueError, IndexError):
+    """Parse a single 24-hour clock time. Text ranges are not single time values."""
+    import re
+    text = str(value).strip()
+    match = re.fullmatch(r"(\d{1,2}):(\d{2})(?::\d{2})?", text)
+    if not match:
         return None
+    hour, minute = int(match.group(1)), int(match.group(2))
+    return hour * 60 + minute if hour < 24 and minute < 60 else None
 
 def normalized_frequency(value):
     s = str(value).strip().replace(" ", "").replace("　", "").replace("個", "")
