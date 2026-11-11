@@ -131,7 +131,19 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 if "selected_month_date" not in st.session_state:
-    st.session_state["selected_month_date"] = date(2026, 11, 1)
+    # 首次開啟優先顯示最近儲存的月份，避免找不到既有班表。
+    default_month = date.today().replace(day=1)
+    if configured():
+        try:
+            available_months = [
+                str(item["month"]) for item in list_months()
+                if len(str(item.get("month", ""))) == 7
+            ]
+            if available_months:
+                default_month = date.fromisoformat(max(available_months) + "-01")
+        except Exception:
+            pass
+    st.session_state["selected_month_date"] = default_month
 with st.sidebar:
     st.header("歷史班表")
     if configured():
@@ -847,7 +859,7 @@ with tab_customers:
 
 with tab_generate:
     st.subheader("重新排班")
-    st.caption("預設使用永久客戶資料庫，按一次即可排當月；會覆蓋本月原班表。")
+    st.caption("預設使用永久客戶資料庫；需要調整下班時間或休假時，請開啟上方「排班設定」。重新排班會覆蓋該月原班表。")
     with st.expander("查看完整排班規則", expanded=False):
         st.write(f"週一至週五 08:00 開始，優先 17:00 前完工；必要時可延長至 {end_of_day:%H:%M}。11:00–14:30 保留至少 30 分鐘午休。")
         st.write("同區域優先、鄰近區域可跨區；水林／北港／新港可同日安排，優先補足低工時師傅。")
