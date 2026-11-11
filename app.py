@@ -10,6 +10,7 @@ from schedule_repair import rescue_pending, pending_reason
 from team_rules import required_staff
 from cross_month import continuous_months, month_distance, cross_month_info
 from songchuan_group import is_songchuan, plan_songchuan_day
+from week_restrictions import parse_limited_weeks, week_allowed
 
 st.set_page_config(
     page_title="耘箖環衛｜智慧排班",
@@ -396,6 +397,10 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
             pending.append({"店家": name, "原因": "施工工時無效"})
             continue
         area = str(row.get("區域", "")).strip()
+        weeks, week_error = parse_limited_weeks(row.get("特殊限制／備註", ""))
+        if week_error:
+            pending.append({"店家": name, "原因": "限定週次備註有誤", "建議處理": week_error})
+            continue
         min_staff = required_staff(name, row.get("最低派工人數", ""))
         if min_staff > 2:
             pending.append({"店家": name, "原因": f"需要 {min_staff} 人，但目前系統最多支援雙人施工",
@@ -422,6 +427,7 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
                 "name": name, "area": area, "duration": duration,
                 "pref": pref, "open_from": open_from, "open_until": open_until,
                 "permitted": permitted, "techs": techs, "min_staff": min_staff,
+                "weeks": weeks,
                 "visit": visit + 1, "earliest": earliest, "latest": latest,
                 "order": order,
             })
@@ -458,6 +464,7 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
         -j["min_staff"],
         len(j["techs"]),
         len(j["permitted"]),
+        len(j["weeks"]) if j.get("weeks") else 5,
         j["latest"] - j["earliest"],
         -j["duration"],
         j["order"],
@@ -471,8 +478,8 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
         if group_plan is None:
             for job in songchuan_jobs:
                 pending.append({"店家": job["name"], "第幾次": job["visit"],
-                                "原因": "松川所有據點須同一天、僅同一組兩位師傅，現有時段或每日案數無法全部排入",
-                                "建議處理": "確認兩位師傅共同可施工日、每日案數及客戶可否延長時段；不可拆成四人或分散日期"})
+                                "原因": "松川所有據點須同一天、僅同一組兩位師傅，限定週次／時段／每日案數無法全部符合",
+                                "建議處理": "請確認各據點備註限定週次有共同可施工日，以及兩位師傅共同空檔；不可拆成四人或分散日期"})
         else:
             extended = []
             for job, d, team, begin, finish in group_plan:
@@ -512,7 +519,9 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
             teams = [(tech,) for tech in job["techs"]]
 
         for d in dates:
-            if not job["earliest"] <= d.day <= job["latest"] or d.weekday() not in job["permitted"]:
+            if (not job["earliest"] <= d.day <= job["latest"]
+                    or not week_allowed(job, d)
+                    or d.weekday() not in job["permitted"]):
                 continue
             for team in teams:
                 if any(d.isoformat() in days_off[tech] or
@@ -818,8 +827,10 @@ with tab_customers:
                         notes = st.text_area(
                             "特殊限制／備註",
                             value=str(original.get("特殊限制／備註", "")),
-                            key=form_prefix + "_notes"
+                            key=form_prefix + "_notes",
+                            help="限定週次請寫：限定第2週、限定第1、3週、限定第2～4週。第1週=1–7日，第2週=8–14日，以此類推。"
                         )
+                        st.caption("限定週次範例：限定第2週、限定第1、3週。每月第1週為1–7日，第2週為8–14日，第3週為15–21日，第4週為22–28日，第5週為29日至月底。")
                     submitted = st.form_submit_button(
                         "儲存修改" if selected_record else "新增客戶",
                         type="primary"
@@ -852,6 +863,8 @@ with tab_customers:
                         st.error("上次完工日期不是有效日期，請重新確認。")
                     elif fixed_tech.strip().upper() not in ("", "A", "B", "C", "D"):
                         st.error("指定防治師請填 A、B、C、D，或留空。")
+                    elif parse_limited_weeks(notes)[1]:
+                        st.error("限定週次備註有誤：" + parse_limited_weeks(notes)[1])
                     else:
                         details = dict(original)
                         crew = 2 if is_songchuan(name) else required_staff(name, staff)
@@ -1022,6 +1035,7 @@ with tab_generate:
         st.write("同區域優先、鄰近區域可跨區；水林／北港／新港可同日安排，優先補足低工時師傅。")
         st.write("鄰近區域暫留至少 45 分鐘、其他跨區至少 90 分鐘。交通緩衝僅為估算，正式派工請核對實際地址；未排入案件列入待排。")
         st.write("益壽國際各案場每次至少兩位師傅；松川精密所有當月據點固定同一天、全程只由同一組兩位師傅依序施工，不得拆成兩組四人。")
+        st.write("客戶備註寫「限定第2週」或「限定第1、3週」會限制可施工日期；第1週為1–7日、第2週為8–14日，依此類推。")
         st.write("松川精密廠內各處預留 5 分鐘移動，並保留至少 30 分鐘午休。原建議 08:00–10:00，兩人施工若不足可暫排至 14:00，但超時時段須先向客戶確認；若無法同日完成則列待排。")
     source = st.radio("本次排班資料來源", ["已儲存客戶（不用上傳）", "本次上傳的 Excel"],
                       horizontal=True, index=0 if saved_customers else 1)
