@@ -9,6 +9,7 @@ not confirmed access after 10:00. Tentative extensions up to 14:00 must be
 clearly flagged for customer confirmation by the caller.
 """
 from itertools import combinations
+from week_restrictions import week_allowed
 
 
 def is_songchuan(name):
@@ -45,7 +46,8 @@ def plan_songchuan_day(jobs, dates, days_off, end_minutes=1020, max_jobs=10):
     dates = sorted(dates, key=lambda day: (abs(day.day - 10), day.day))
     for day in dates:
         if any(day.weekday() not in job["permitted"] or
-               not job["earliest"] <= day.day <= job["latest"] for job in ordered):
+               not job["earliest"] <= day.day <= job["latest"] or
+               not week_allowed(job, day) for job in ordered):
             continue
         available = [tech for tech in "ABCD"
                      if day.isoformat() not in days_off.get(tech, set())]
