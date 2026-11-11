@@ -652,7 +652,7 @@ if configured():
         st.warning("跨月資料庫尚未啟用，請建立 customer_cycles 資料表：" + str(exc))
 
 # 每月固定客戶與跨月到期客戶都應列入「本月應排」；
-# 「跨月客戶與完工登記」本身是完整客戶名冊，不是已排班紀錄。
+# 客戶管理只顯示永久資料庫、未排班店家、跨月客戶三項功能。
 monthly_customers = []
 due = []
 missing_dates = []
@@ -748,8 +748,9 @@ with tab_customers:
                 form_prefix = "manual_edit_" + record_key if selected_record else "manual_add"
                 def existing_int(field, default):
                     try:
-                        return max(1, min(600 if field == "預估工時(分鐘)" else 4,
-                                          int(float(original.get(field, default)))))
+                        return max(5 if field == "預估工時(分鐘)" else 1,
+                                   min(600 if field == "預估工時(分鐘)" else 4,
+                                       int(float(original.get(field, default)))))
                     except (ValueError, TypeError, OverflowError):
                         return default
 
@@ -806,7 +807,7 @@ with tab_customers:
                         )
                         first_month = st.text_input(
                             "首次排班月份（YYYY-MM）",
-                            value=str(original.get("_首次排班月份", month_key)),
+                            value=str(original.get("_首次排班月份", "") if selected_record else month_key),
                             key=form_prefix + "_first_month"
                         )
                         last_completed_text = st.text_input(
