@@ -3,6 +3,7 @@ from datetime import date, timedelta, datetime
 import pandas as pd
 import streamlit as st
 from team_rules import required_staff, team_members
+from week_restrictions import week_of_month
 
 FIELDS = ["日期", "師傅", "協作師傅", "開始", "結束", "區域", "店家", "第幾次"]
 
@@ -15,7 +16,7 @@ def _minutes(value):
     except (ValueError, TypeError):
         return None
 
-def validate_schedule(df, days_off, travel, limit, end_minutes=1020):
+def validate_schedule(df, days_off, travel, limit, end_minutes=1020, week_limits=None):
     """Validate every technician occupied by a visit, including its assistant."""
     issues = []
     if df.empty:
@@ -35,6 +36,10 @@ def validate_schedule(df, days_off, travel, limit, end_minutes=1020):
         except (ValueError, TypeError):
             issues.append(f"第 {i+1} 列：日期格式錯誤")
             continue
+        allowed_weeks = (week_limits or {}).get(str(r.get("店家", "")).strip())
+        if allowed_weeks and week_of_month(day) not in allowed_weeks:
+            weeks_text = "、".join(f"第{n}週" for n in sorted(allowed_weeks))
+            issues.append(f"第 {i+1} 列：{r.get('店家', '')} 備註限定 {weeks_text}，不可排在 {day:%m/%d}")
         members = team_members(r)
         raw_assistant = str(r.get("協作師傅", "") or "").strip().upper()
         if (not members or any(t not in "ABCD" or len(t) != 1 for t in members)
@@ -75,7 +80,7 @@ def validate_schedule(df, days_off, travel, limit, end_minutes=1020):
                 issues.append(f"{day} {tech}：{prev[2]} → {nxt[2]} 時段重疊或交通緩衝不足")
     return issues
 
-def show_calendar(df, days_off, travel, limit, end_minutes=1020):
+def show_calendar(df, days_off, travel, limit, end_minutes=1020, week_limits=None):
     st.subheader("每週排班行事曆")
     if df.empty:
         st.info("目前沒有已排工作")
@@ -119,7 +124,7 @@ def show_calendar(df, days_off, travel, limit, end_minutes=1020):
         editable["協作師傅"] = ""
     editable["協作師傅"] = editable["協作師傅"].fillna("")
     edited = st.data_editor(editable[FIELDS].copy(), num_rows="fixed", use_container_width=True, hide_index=True, key="calendar_editor")
-    issues = validate_schedule(edited, days_off, travel, limit, end_minutes)
+    issues = validate_schedule(edited, days_off, travel, limit, end_minutes, week_limits)
     if issues:
         st.error(f"發現 {len(issues)} 項排班衝突，請先修正")
         for item in issues[:50]:
