@@ -74,7 +74,7 @@ def parse_limited_weeks(note):
             continue
         matched = True
         tail = raw[match.end():].lstrip()
-        if re.match(r"(?:以後|之後|以內|以前|之前|起|後|前)", tail):
+        if re.match(r"(?:以後|之後|以內|以前|之前|起(?!\w))", tail):
             return None, "「第幾週以後／以前」尚不支援，請改寫成明確週次，例如「限定第2～4週」"
         weeks, error = _decode(body)
         if error:
