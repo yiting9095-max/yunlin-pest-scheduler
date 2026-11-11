@@ -3,6 +3,7 @@
 Never evicts an existing appointment unless that appointment can be rebooked
 inside its original constraints. A failed attempt restores the exact state.
 """
+from week_restrictions import week_allowed
 
 
 def _gap(area_a, area_b, travel, area_relation):
@@ -21,6 +22,7 @@ def _fits(job, day, tech, begin, appointments, days_off, travel, limit,
           area_relation, lunch_possible, end_minutes=1020):
     finish = begin + job["duration"]
     if (not job["earliest"] <= day.day <= job["latest"]
+            or not week_allowed(job, day)
             or day.weekday() not in job["permitted"]
             or tech not in job["techs"]
             or day.isoformat() in days_off.get(tech, set())
@@ -42,7 +44,9 @@ def _fits(job, day, tech, begin, appointments, days_off, travel, limit,
 def _new_slot(job, origin_day, dates, occupied, days_off, travel, limit,
               area_relation, lunch_possible, end_minutes=1020):
     for day in sorted(dates, key=lambda d: (abs((d - origin_day).days), d)):
-        if not job["earliest"] <= day.day <= job["latest"] or day.weekday() not in job["permitted"]:
+        if (not job["earliest"] <= day.day <= job["latest"]
+                or not week_allowed(job, day)
+                or day.weekday() not in job["permitted"]):
             continue
         for tech in job["techs"]:
             if day.isoformat() in days_off.get(tech, set()):
@@ -77,7 +81,9 @@ def rescue_pending(unplaced, occupied, scheduled, dates, days_off, travel, limit
         for day in dates:
             if placed or attempts >= max_moves_per_job:
                 break
-            if not job["earliest"] <= day.day <= job["latest"] or day.weekday() not in job["permitted"]:
+            if (not job["earliest"] <= day.day <= job["latest"]
+                or not week_allowed(job, day)
+                or day.weekday() not in job["permitted"]):
                 continue
             for tech in job["techs"]:
                 if placed or attempts >= max_moves_per_job:
@@ -149,8 +155,11 @@ def pending_reason(job, dates, occupied, days_off, limit, end_minutes=1020):
         end_label = f"{end_minutes//60:02d}:{end_minutes%60:02d}"
         return f"指定時間超出 08:00–{end_label}", "請確認是否能調整施工時段"
     allowed = [day for day in dates if job["earliest"] <= day.day <= job["latest"]
-               and day.weekday() in job["permitted"]]
+               and week_allowed(job, day) and day.weekday() in job["permitted"]]
     if not allowed:
+        if job.get("weeks"):
+            return ("備註限定週次與可施工星期／施工間隔衝突",
+                    "請核對備註限定週次與可施工星期；無法安排時保留待排")
         return "指定星期與施工間隔不符", "請放寬可施工星期或施工間隔"
     active = [(day, tech) for day in allowed for tech in job["techs"]
               if day.isoformat() not in days_off.get(tech, set())]
