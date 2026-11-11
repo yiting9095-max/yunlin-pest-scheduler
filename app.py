@@ -719,18 +719,6 @@ with tab_customers:
             details["上次施工日期"] = last.isoformat()
             due.append(details)
     monthly_visits_total = sum(frequency(r.get("施工頻率", "")) for r in monthly_customers)
-    with st.sidebar:
-        st.divider()
-        st.subheader(f"{month:%Y/%m} 應排提醒")
-        st.write(f"每月固定 {len(monthly_customers)} 家 · {monthly_visits_total} 趟")
-        st.write(f"跨月到期 {len(due)} 家")
-        if monthly_only and due:
-            st.caption("目前只排每月固定客戶，跨月到期及連續施工案件暫不加入。")
-        if missing_dates:
-            st.info(f"{len(missing_dates)} 家跨月客戶尚無完工日期且非首次排班月；不會擅自推進週期")
-        if unrecognized_customers:
-            st.warning(f"{len(unrecognized_customers)} 家施工頻率無法辨識，請檢查客戶資料")
-
     # 獨立跨月名冊：所有非每月固定客戶都看得見，包含尚未到期與未排班者。
     cross_month_records = [
         r for r in saved_customers
