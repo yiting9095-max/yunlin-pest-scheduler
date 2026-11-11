@@ -15,7 +15,7 @@ st.set_page_config(
     page_title="耘箖環衛｜智慧排班",
     page_icon="🌿",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 
 # 純視覺樣式：不改動排班邏輯、資料庫操作或任何控制項的 key。
@@ -34,7 +34,7 @@ html, body, [data-testid="stApp"] {
 }
 [data-testid="stAppViewContainer"] {background: var(--yl-bg);}
 [data-testid="stHeader"] {background: rgba(246, 249, 247, 0.95);}
-.block-container {max-width: 1320px; padding-top: 1.8rem; padding-bottom: 4rem;}
+.block-container {max-width: 1150px; padding-top: 1.1rem; padding-bottom: 3rem;}
 section[data-testid="stSidebar"] {
   background: #FFFFFF;
   border-right: 1px solid var(--yl-border);
@@ -90,19 +90,19 @@ div.stButton > button[kind="primary"]:hover,
   border-radius: 9px;
 }
 .yl-hero {
-  background: linear-gradient(112deg, #FFFFFF 0%, #F1F8F4 100%);
-  border: 1px solid #E0EBE5;
-  border-radius: 20px;
-  padding: 29px 34px 27px;
-  margin-bottom: 28px;
-  box-shadow: 0 5px 24px rgba(20, 72, 55, .035);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  margin-bottom: 20px;
+  box-shadow: none;
 }
 .yl-eyebrow {
   font-size: .74rem; font-weight: 800; letter-spacing: .14em;
   color: #418574; margin-bottom: 10px;
 }
 .yl-hero h1 {
-  font-size: clamp(1.7rem, 3vw, 2.4rem);
+  font-size: clamp(1.6rem, 2.5vw, 2.05rem);
   line-height: 1.3; margin: 0 0 9px; font-weight: 800;
 }
 .yl-hero p {font-size: .95rem; color: #62776E; margin: 0; line-height: 1.75;}
@@ -117,7 +117,7 @@ div.stButton > button[kind="primary"]:hover,
 }
 @media (max-width: 700px) {
   .block-container {padding: 1rem .9rem 3rem;}
-  .yl-hero {padding: 22px 20px; border-radius: 15px; margin-bottom: 18px;}
+  .yl-hero {padding: 0; border-radius: 0; margin-bottom: 15px;}
   .yl-section-label {margin-top: 20px;}
   [data-testid="stMetric"] {padding: 12px;}
 }
@@ -125,36 +125,35 @@ div.stButton > button[kind="primary"]:hover,
 
 st.markdown("""
 <div class="yl-hero">
-  <div class="yl-eyebrow">YUNLIN ENVIRONMENTAL · WORKSPACE</div>
-  <h1>耘箖環衛｜智慧排班</h1>
-  <p>從固定客戶、跨月週期到師傅行事曆，讓每個月份的工作安排更清楚。</p>
+  <h1>耘箖環衛排班</h1>
+  <p>選月份、看班表、找客戶。進階功能都收在分頁裡。</p>
 </div>
 """, unsafe_allow_html=True)
 
 if "selected_month_date" not in st.session_state:
     st.session_state["selected_month_date"] = date(2026, 11, 1)
 with st.sidebar:
-    st.header("排班紀錄")
-    st.caption("已儲存月份，可直接點選查看，不必下載 Excel。")
+    st.header("歷史班表")
     if configured():
         try:
             history = list_months()
-            if history:
-                for entry in history:
-                    saved_month = entry["month"]
-                    if st.button("查看 " + saved_month, key="history_" + saved_month, use_container_width=True):
-                        st.session_state["selected_month_date"] = date.fromisoformat(saved_month + "-01")
-                        st.rerun()
-            else:
-                st.info("尚無已儲存的排班紀錄。")
+            with st.expander(f"已儲存月份（{len(history)}）", expanded=False):
+                if history:
+                    for entry in history:
+                        saved_month = entry["month"]
+                        if st.button("查看 " + saved_month, key="history_" + saved_month, use_container_width=True):
+                            st.session_state["selected_month_date"] = date.fromisoformat(saved_month + "-01")
+                            st.rerun()
+                else:
+                    st.caption("目前沒有歷史班表。")
         except Exception as exc:
-            st.warning("讀取排班紀錄失敗：" + str(exc))
+            st.warning("歷史月份讀取失敗：" + str(exc))
     else:
-        st.info("請先完成 Supabase 連線，才能保留排班紀錄。")
-    st.caption("目前每個月份保留最新一份班表；重新試排會覆蓋該月舊版。")
+        st.caption("尚未設定資料庫連線。")
+    st.caption("重新排班會覆蓋該月原班表。")
 
 # 月份切換保留原本的 session_state key，避免影響歷史班表載入。
-st.markdown('<div class="yl-section-label"><span>01</span>選擇排班月份</div>', unsafe_allow_html=True)
+st.caption("選擇月份")
 month_prev_col, month_date_col, month_next_col = st.columns([1, 1.8, 1])
 with month_prev_col:
     if st.button("◀ 上個月", key="month_prev", use_container_width=True):
@@ -170,18 +169,18 @@ with month_next_col:
 with month_date_col:
     month = st.date_input("排程月份", key="selected_month_date",
                           help="可選擇任何月份，例如 2026/12/01；不必先在左側找到該月份。")
-st.caption(f"目前選擇 {month:%Y 年 %m 月}。新月份不需要先建立歷史紀錄，可直接產生班表。")
-monthly_only = st.checkbox("本次只排每月固定客戶（不含跨月／連續施工）", value=False,
-                           help="預設包含本月到期的跨月與連續施工客戶；如只排每月固定客戶可勾選。")
-end_of_day = st.time_input(
-    "加班最晚完工時間（盡量 17:00 前下班）",
-    value=time(19, 0),
-    step=1800,
-    key="end_of_day",
-    help="優先安排 17:00 前完工；只有無法安排時才使用 17:00 後的時段，最晚不超過此時間。"
-)
-day_end_minutes = end_of_day.hour * 60 + end_of_day.minute
-with st.expander("進階排班設定｜交通緩衝、每日案數、師傅休假"):
+
+with st.expander("⚙️ 排班設定（平常不用調整）", expanded=False):
+    monthly_only = st.checkbox("本次只排每月固定客戶（不含跨月／連續施工）", value=False,
+                               help="預設包含本月到期的跨月與連續施工客戶；如只排每月固定客戶可勾選。")
+    end_of_day = st.time_input(
+        "加班最晚完工時間（盡量 17:00 前下班）",
+        value=time(19, 0),
+        step=1800,
+        key="end_of_day",
+        help="優先安排 17:00 前完工；只有無法安排時才使用 17:00 後的時段，最晚不超過此時間。"
+    )
+    day_end_minutes = end_of_day.hour * 60 + end_of_day.minute
     settings_left, settings_right = st.columns(2)
     with settings_left:
         buffer = st.number_input("兩案間交通緩衝（分鐘）", min_value=0, max_value=180, value=30, step=5)
@@ -193,12 +192,6 @@ with st.expander("進階排班設定｜交通緩衝、每日案數、師傅休�
     for i, tech in enumerate("ABCD"):
         raw = cols[i].text_input(f"{tech} 師傅休假日", placeholder="2026-11-12,2026-11-20")
         leave[tech] = {x.strip() for x in raw.split(",") if x.strip()}
-with st.expander("查看排班規則與交通時間說明"):
-    st.write(f"週一至週五 08:00 開始，優先 17:00 前完工；必要時可延長至 {end_of_day:%H:%M}。11:00–14:30 保留至少 30 分鐘午休。")
-    st.write("同區域優先、鄰近區域可跨區；水林／北港／新港可同日安排，優先補足低工時師傅。")
-    st.write("鄰近區域暫留至少 45 分鐘、其他跨區至少 90 分鐘。交通緩衝僅為估算，正式派工請核對實際地址；未排入案件列入待排。")
-    st.write("益壽國際各案場每次至少兩位師傅；松川精密所有當月據點固定同一天、全程只由同一組兩位師傅依序施工，不得拆成兩組四人。")
-    st.write("松川精密廠內各處預留 5 分鐘移動，並保留至少 30 分鐘午休。原建議 08:00–10:00，兩人施工若不足可暫排至 14:00，但超時時段須先向客戶確認；若無法同日完成則列待排。")
 
 def allowed_days(value):
     text = str(value).strip()
@@ -638,527 +631,569 @@ if configured():
     except Exception as exc:
         st.warning("跨月資料庫尚未啟用，請建立 customer_cycles 資料表：" + str(exc))
 
-st.markdown('<div class="yl-section-label"><span>02</span>客戶與完工管理</div>', unsafe_allow_html=True)
-with st.expander("跨月客戶與完工登記"):
-    st.caption("這裡搜尋的是全部永久客戶，包括尚未排入班表的跨月客戶；搜尋到客戶不代表已排班。")
-    if saved_customers:
-        customer_lookup = st.text_input("搜尋永久客戶（包含未排班）", key="completed_customer_search",
-                                        placeholder="例如：益壽")
-        customer_matches = [
-            r for r in saved_customers
-            if not customer_lookup.strip()
-            or normalize_shop_search(customer_lookup) in normalize_shop_search(r["customer_key"])
-            or normalize_shop_search(customer_lookup) in normalize_shop_search(
-                (r.get("details") or {}).get("客戶／案場", ""))
-        ]
-        st.caption(f"找到 {len(customer_matches)} 家永久客戶")
-        if customer_matches:
-            st.dataframe(pd.DataFrame([
-                {"客戶": r["customer_key"],
-                 "頻率": (r.get("details") or {}).get("施工頻率", ""),
-                 "上次完工": r.get("last_completed") or "未登記",
-                 "最低派工人數": (r.get("details") or {}).get("最低派工人數", "1"),
-                 "施工備註": (r.get("details") or {}).get("特殊限制／備註", "")}
-                for r in customer_matches]), hide_index=True, use_container_width=True)
-            selected = st.selectbox("選擇完工客戶",
-                                    [r["customer_key"] for r in customer_matches])
-            completed = st.date_input("實際完工日期", date.today(), key="completed_date")
-            if st.button("確認完工"):
-                try:
-                    mark_completed(selected, completed.isoformat())
-                    st.success("完工日期已保存")
-                    st.rerun()
-                except Exception as exc:
-                    st.error("儲存失敗：" + str(exc))
-        else:
-            st.info("永久客戶資料庫沒有符合名稱的客戶；可試著縮短搜尋字。")
+tab_schedule, tab_search, tab_generate, tab_customers = st.tabs(
+    ["📅 看班表", "🔍 找店家", "➕ 重新排班", "👥 客戶管理"]
+)
 
-# 每月固定客戶與跨月到期客戶都應列入「本月應排」；
-# 「跨月客戶與完工登記」本身是完整客戶名冊，不是已排班紀錄。
-monthly_customers = []
-due = []
-missing_dates = []
-unrecognized_customers = []
-for record in saved_customers:
-    details = dict(record.get("details") or {})
-    if not str(details.get("客戶／案場", "")).strip():
-        continue
-    monthly_visits = frequency(details.get("施工頻率", ""))
-    if monthly_visits:
-        monthly_customers.append(details)
-        continue
-    continuous = continuous_months(details.get("施工頻率", ""))
-    if continuous:
-        distance = month_distance(details.get("_首次排班月份", ""), month)
-        if distance is not None and 0 <= distance < continuous:
-            due.append(details)
-        elif distance is None:
-            missing_dates.append(record["customer_key"])
-        continue
-    cycle = cycle_months(details.get("施工頻率", ""))
-    if not cycle:
-        unrecognized_customers.append(details)
-        continue
-    last = parse_date(record.get("last_completed"))
-    if last is None:
-        if details.get("_首次排班月份") == month_key:
-            due.append(details)
-        else:
-            missing_dates.append(record["customer_key"])
-    elif elapsed_months(last, month) >= cycle and elapsed_months(last, month) % cycle == 0:
-        details["上次施工日期"] = last.isoformat()
-        due.append(details)
-monthly_visits_total = sum(frequency(r.get("施工頻率", "")) for r in monthly_customers)
-with st.sidebar:
-    st.divider()
-    st.subheader(f"{month:%Y/%m} 應排提醒")
-    st.write(f"每月固定 {len(monthly_customers)} 家 · {monthly_visits_total} 趟")
-    st.write(f"跨月到期 {len(due)} 家")
-    if monthly_only and due:
-        st.caption("目前只排每月固定客戶，跨月到期及連續施工案件暫不加入。")
-    if missing_dates:
-        st.info(f"{len(missing_dates)} 家跨月客戶尚無完工日期且非首次排班月；不會擅自推進週期")
-    if unrecognized_customers:
-        st.warning(f"{len(unrecognized_customers)} 家施工頻率無法辨識，請檢查客戶資料")
-
-# 獨立跨月名冊：所有非每月固定客戶都看得見，包含尚未到期與未排班者。
-cross_month_records = [
-    r for r in saved_customers
-    if not frequency((r.get("details") or {}).get("施工頻率", ""))
-]
-st.subheader("跨月客戶名單")
-st.caption("名單直接來自永久客戶資料庫，不需重複匯入；備註中的月份僅供核對，未確認前不視為已完工。")
-cross_cols = st.columns(2)
-with cross_cols[0]:
-    cross_keyword = st.text_input("搜尋跨月客戶", key="cross_month_keyword", placeholder="例如：益壽、松川")
-with cross_cols[1]:
-    cross_filter = st.selectbox("跨月狀態", ["全部", "本月應排", "待確認", "尚未到期／已結束"],
-                                key="cross_month_filter")
-cross_rows = []
-for record in cross_month_records:
-    info = cross_month_info(record, month, cycle_months)
-    details = record.get("details") or {}
-    status = info["本月狀態"]
-    if cross_keyword.strip() and normalize_shop_search(cross_keyword) not in normalize_shop_search(record["customer_key"]):
-        continue
-    if cross_filter == "本月應排" and not info["是否本月應排"]:
-        continue
-    if cross_filter == "待確認" and "待確認" not in status:
-        continue
-    if cross_filter == "尚未到期／已結束" and (info["是否本月應排"] or "待確認" in status):
-        continue
-    cross_rows.append({
-        "客戶": record["customer_key"], "區域": details.get("區域", ""),
-        "施工頻率": details.get("施工頻率", ""),
-        "預計施工月份": info["預計施工月份"],
-        "本月狀態": status,
-        "上次完工": record.get("last_completed") or "未登記",
-        "最低派工人數": details.get("最低派工人數", "1"),
-        "施工備註": details.get("特殊限制／備註", "")
-    })
-st.caption(f"跨月客戶共 {len(cross_month_records)} 家，符合篩選 {len(cross_rows)} 家")
-if cross_rows:
-    st.dataframe(pd.DataFrame(cross_rows), hide_index=True, use_container_width=True)
-else:
-    st.info("目前沒有符合條件的跨月客戶。")
-
-songchuan_registry = [
-    r for r in saved_customers if is_songchuan(
-        (r.get("details") or {}).get("客戶／案場", r["customer_key"]))
-]
-if songchuan_registry:
-    with st.expander(f"松川精密｜同日施工群組（{len(songchuan_registry)} 處）"):
-        st.caption("所有當月應施作據點須集中同一天，每處兩位師傅；連續三／六個月的據點也會依首排月份判定。")
-        st.dataframe(pd.DataFrame([
-            {"據點": r["customer_key"],
-             "施工頻率": (r.get("details") or {}).get("施工頻率", ""),
-             "本月狀態": ("每月固定" if frequency((r.get("details") or {}).get("施工頻率", ""))
-                          else cross_month_info(r, month, cycle_months)["本月狀態"]),
-             "最低派工人數": (r.get("details") or {}).get("最低派工人數", "2")}
-            for r in songchuan_registry
-        ]), hide_index=True, use_container_width=True)
-        expected_songchuan = {
-            r["customer_key"] for r in songchuan_registry
-            if frequency((r.get("details") or {}).get("施工頻率", ""))
-            or cross_month_info(r, month, cycle_months)["是否本月應排"]
-        }
-        if "schedule_result" in st.session_state:
-            existing_schedule = st.session_state["schedule_result"][0]
-            if not existing_schedule.empty and "店家" in existing_schedule.columns:
-                song_saved = existing_schedule[
-                    existing_schedule["店家"].fillna("").astype(str).map(is_songchuan)]
-                actual_names = set(song_saved["店家"].astype(str)) if not song_saved.empty else set()
-                missing_songchuan = sorted(expected_songchuan - actual_names)
-                dates_used = sorted(song_saved["日期"].astype(str).unique()) if not song_saved.empty else []
-                missing_crew = (not song_saved.empty and
-                                ("協作師傅" not in song_saved.columns or
-                                 song_saved["協作師傅"].fillna("").astype(str).str.strip().eq("").any()))
-                if len(dates_used) > 1 or missing_crew or missing_songchuan:
-                    st.warning("本月已儲存的松川班表尚未符合全部同日雙人規則。"
-                               + (("分散日期：" + "、".join(dates_used) + "。") if len(dates_used) > 1 else "")
-                               + (("尚缺：" + "、".join(missing_songchuan) + "。") if missing_songchuan else "")
-                               + ("有單人施工紀錄。" if missing_crew else "")
-                               + "重新產生本月班表會覆蓋舊班表，請先確認其他客戶的安排。")
-                elif actual_names:
-                    st.success(f"本月松川已排 {len(actual_names)} 處，集中同一天且每處兩位師傅。")
-
-if missing_dates:
-    with st.expander(f"跨月待確認：{len(missing_dates)} 家缺少完工／首排依據，尚未列入本月排班"):
-        missing_keys = set(missing_dates)
-        st.caption("這些客戶仍在永久資料庫。請核對施工備註與週期，不要把預計施工月份當作已完工日期。")
-        st.dataframe(pd.DataFrame([
-            {"客戶": r["customer_key"],
-             "施工頻率": (r.get("details") or {}).get("施工頻率", ""),
-             "施工備註": (r.get("details") or {}).get("特殊限制／備註", ""),
-             "最低派工人數": (r.get("details") or {}).get("最低派工人數", "1")}
-            for r in saved_customers if r["customer_key"] in missing_keys
-        ]), hide_index=True, use_container_width=True)
-
-summary_cols = st.columns(3)
-with summary_cols[0]:
-    st.metric("每月固定客戶", f"{len(monthly_customers)} 家")
-with summary_cols[1]:
-    st.metric("跨月本月到期", f"{len(due)} 家")
-with summary_cols[2]:
-    st.metric("本月應排合計", f"{len(monthly_customers) + len(due)} 家")
-
-st.subheader("永久客戶資料庫")
-st.caption("第一次匯入 Excel 後，按「儲存客戶到資料庫」。以後直接選「已儲存客戶」排班，不用重新上傳。")
-if not configured():
-    st.warning("永久客戶資料庫需要 Supabase 連線。")
-elif not saved_customers:
-    st.info("資料庫尚無客戶。先上傳 Excel，再按儲存客戶。")
-else:
-    st.success(f"資料庫已有 {len(saved_customers)} 家客戶")
-    with st.expander("查看及修改客戶資料"):
-        keyword = st.text_input("搜尋客戶名稱", key="customer_search")
-        matching = [r for r in saved_customers
-                    if normalize_shop_search(keyword) in normalize_shop_search(r["customer_key"])]
-        if matching:
-            chosen = st.selectbox("選擇客戶", [r["customer_key"] for r in matching], key="customer_edit_key")
-            selected_record = next(r for r in matching if r["customer_key"] == chosen)
-            original = dict(selected_record.get("details") or {})
-            editable_fields = ["客戶／案場", "區域", "施工頻率", "預估工時(分鐘)", "可施工星期", "建議施工時間", "指定防治師", "最低派工人數"]
-            with st.form("customer_edit_form"):
-                changes = {}
-                for field in editable_fields:
-                    changes[field] = st.text_input(field, value=str(original.get(field, "")))
-                save_changes = st.form_submit_button("儲存客戶修改")
-            if save_changes:
-                if not changes["客戶／案場"].strip() or not changes["施工頻率"].strip():
-                    st.error("客戶名稱及施工頻率不可空白")
-                else:
-                    original.update(changes)
-                    try:
-                        upsert_customers([{"customer_key": chosen, "details": original,
-                                          "last_completed": selected_record.get("last_completed")}])
-                        st.success("客戶資料已更新")
-                        st.rerun()
-                    except Exception as exc:
-                        st.error("更新失敗：" + str(exc))
-
-st.markdown('<div class="yl-section-label"><span>03</span>建立本月排班</div>', unsafe_allow_html=True)
-source = st.radio("本次排班資料來源", ["已儲存客戶（不用上傳）", "本次上傳的 Excel"],
-                  horizontal=True, index=0 if saved_customers else 1)
-with st.expander("匯入 Excel／CSV｜新增或更新客戶時使用"):
-    files = st.file_uploader("一次匯入多個客戶 Excel（.xlsx）或 CSV",
-                             type=["xlsx", "csv"], accept_multiple_files=True)
-stored_df = pd.DataFrame([dict(r.get("details") or {}) for r in saved_customers]) if saved_customers else pd.DataFrame()
-if not stored_df.empty:
-    completed_lookup = {r["customer_key"]: r.get("last_completed") for r in saved_customers}
-    if "上次施工日期" not in stored_df.columns:
-        stored_df["上次施工日期"] = ""
-    stored_df["上次施工日期"] = stored_df.apply(
-        lambda r: completed_lookup.get(customer_key(r)) or r.get("上次施工日期", ""), axis=1)
-    if "_首次排班月份" not in stored_df.columns:
-        stored_df["_首次排班月份"] = month_key
-
-# 將「永久客戶資料庫」的應排名單和產生按鈕放在一起；
-# 不必重新上傳 Excel，且每月固定客戶不依賴上次完工日期。
-if source == "已儲存客戶（不用上傳）":
-    st.subheader(f"{month:%Y 年 %m 月} 待產生排班")
-    selected_customers = monthly_customers if monthly_only else monthly_customers + due
-    st.info(
-        f"永久資料庫：每月固定 {len(monthly_customers)} 家（{monthly_visits_total} 趟），"
-        f"跨月本月到期 {len(due)} 家；本次將安排 {len(selected_customers)} 家。"
-    )
-    if monthly_only and due:
-        st.caption("如要同時安排跨月到期與連續施工客戶，請取消上方「本次只排每月固定客戶」勾選。")
-    if missing_dates:
-        st.warning(f"另有 {len(missing_dates)} 家跨月客戶尚未登記上次完工，未判定本月是否應排。"
-                   "請到上方「跨月待確認」核對；這些客戶沒有從資料庫消失。")
-    if selected_customers:
-        with st.expander(f"查看 {month:%Y/%m} 本次應排的 {len(selected_customers)} 家客戶"):
-            preview = pd.DataFrame(selected_customers).copy()
-            preview["排班類型"] = ["每月固定"] * len(monthly_customers) + (
-                [] if monthly_only else ["跨月到期"] * len(due))
-            show_cols = [c for c in ["客戶／案場", "施工頻率", "區域", "排班類型"] if c in preview.columns]
-            st.dataframe(preview[show_cols], use_container_width=True, hide_index=True)
-        if st.button(f"📅 產生 {month:%Y 年 %m 月} 排班（永久客戶資料庫）",
-                     type="primary", key="generate_saved_month"):
-            st.session_state.pop("calendar_editor", None)
-            result = allocate(pd.DataFrame(selected_customers), month, buffer, max_jobs, leave, day_end_minutes)
-            try:
-                save_month(month_key, result[0], result[1])
-                st.session_state["schedule_result"] = result
-                st.success(f"{month_key} 已儲存：已排 {len(result[0])} 趟、待排 {len(result[1])} 趟。重新試排會覆蓋該月舊版，不影響其他月份。")
-            except Exception as exc:
-                st.error("排班儲存失敗：" + str(exc))
-    else:
-        st.warning("本月沒有符合目前勾選條件的客戶。請檢查客戶施工頻率，或取消「只排每月固定客戶」。")
-    if unrecognized_customers:
-        with st.expander(f"⚠ {len(unrecognized_customers)} 家施工頻率無法辨識，未自動安排"):
-            unknown = pd.DataFrame(unrecognized_customers)
-            st.dataframe(unknown[[c for c in ["客戶／案場", "施工頻率"] if c in unknown.columns]],
-                         hide_index=True, use_container_width=True)
-
-LEGACY_COLUMNS = ["客戶編號", "客戶／案場", "地址", "地址查詢狀態", "區域", "防治項目", "施工頻率", "可施工星期", "原始施工時間"]
-
-def import_customer_sheet(uploaded):
-    """支援標準欄名表及舊版九欄、無標題的排班時間表。"""
-    is_excel = uploaded.name.lower().endswith(".xlsx")
-    raw = (pd.read_excel(uploaded, header=None, dtype=str, engine="openpyxl")
-           if is_excel else pd.read_csv(uploaded, header=None, dtype=str, encoding="utf-8-sig"))
-    raw = raw.fillna("")
-    if raw.empty:
-        return pd.DataFrame()
-    first = [str(x).strip() for x in raw.iloc[0].tolist()]
-    if {"客戶／案場", "施工頻率", "區域"}.issubset(set(first)):
-        raw.columns = first
-        frame = raw.iloc[1:].copy()
-    elif len(raw.columns) == 9:
-        raw.columns = LEGACY_COLUMNS
-        frame = raw.copy()
-        # 舊表最後一欄有單一時間、時間區間和文字備註；只自動採用單一 HH:MM。
-        import re
-        def single_time(value):
-            value = str(value).strip()
-            match = re.fullmatch(r"(\\d{1,2}):(\\d{2})(?::00)?", value)
-            if not match: return ""
-            hour, minute = int(match.group(1)), int(match.group(2))
-            return f"{hour:02d}:{minute:02d}" if hour < 24 and minute < 60 else ""
-        frame["建議施工時間"] = frame["原始施工時間"].map(single_time)
-        frame["預估工時(分鐘)"] = "60"
-        frame["工時來源"] = "預設60分鐘，請確認"
-    else:
-        raise ValueError("無法辨識欄位：請使用有標題的標準 Excel，或九欄無標題的排班時間表")
-    frame.columns = frame.columns.astype(str).str.strip()
-    frame = frame.fillna("")
-    frame = frame[frame["客戶／案場"].astype(str).str.strip().ne("")].copy()
-    if "預估工時(分鐘)" not in frame.columns:
-        frame["預估工時(分鐘)"] = "60"
-        frame["工時來源"] = "預設60分鐘，請確認"
-    return frame.reset_index(drop=True)
-
-if files:
-    frames = []
-    for uploaded in files:
-        try:
-            frame = import_customer_sheet(uploaded)
-            frames.append((uploaded.name, frame))
-        except Exception as exc:
-            st.error(f'{uploaded.name} 無法讀取：{exc}')
-    required = {'客戶／案場', '區域', '施工頻率', '預估工時(分鐘)'}
-    valid = []
-    for filename, frame in frames:
-        missing_cols = required - set(frame.columns)
-        if missing_cols:
-            st.warning(f'{filename} 缺少欄位：{chr(12289).join(sorted(missing_cols))}；已略過')
-        else:
-            valid.append(frame)
-            st.success(f'{filename}：讀取 {len(frame)} 筆')
-            if "工時來源" in frame.columns:
-                st.warning("這份舊格式沒有施工工時欄，暫以每案 60 分鐘匯入；請先確認工時。複雜時間備註已保留在「原始施工時間」，不會擅自設定固定開工時間。")
-    if not valid:
-        st.error('沒有符合必要欄位的檔案，請檢查 Excel 第一個工作表。')
-        st.stop()
-    df = pd.concat(valid, ignore_index=True)
-    if configured() and st.button("💾 儲存這批 Excel 客戶到永久資料庫"):
-        try:
-            previous_records = {r["customer_key"]: r for r in saved_customers}
-            records = []
-            for _, customer in df.iterrows():
-                key = customer_key(customer)
-                if not key: continue
-                previous = previous_records.get(key, {})
-                details = {str(k): str(v) for k, v in customer.items()}
-                details["_首次排班月份"] = (previous.get("details") or {}).get("_首次排班月份") or month_key
-                # Reimporting Excel must not erase permanent crew-size requirements.
-                if not str(details.get("最低派工人數", "")).strip():
-                    existing_minimum = (previous.get("details") or {}).get("最低派工人數")
-                    if existing_minimum is not None:
-                        details["最低派工人數"] = str(existing_minimum)
-                imported_last = parse_date(customer.get("上次施工日期", ""))
-                records.append({"customer_key": key, "details": details,
-                                "last_completed": (parse_date(previous.get("last_completed")) or imported_last).isoformat() if (parse_date(previous.get("last_completed")) or imported_last) else None})
-            if records:
-                upsert_customers(records)
-                st.success(f"已永久保存／更新 {len(records)} 家客戶；下次不用上傳 Excel。")
-                st.rerun()
-            else:
-                st.warning("Excel 沒有可儲存的客戶")
-        except Exception as exc:
-            st.error("客戶資料儲存失敗：" + str(exc))
-    if due and not monthly_only:
-        keys = {customer_key(r) for _, r in df.iterrows()}
-        extra = [r for r in due if customer_key(r) not in keys]
-        if extra:
-            df = pd.concat([df, pd.DataFrame(extra)], ignore_index=True)
-            st.info(f"已自動帶入 {len(extra)} 家跨月客戶")
-    st.caption(f'已合併 {len(valid)} 個檔案，共 {len(df)} 筆。請留意重複資料不會自動去除。')
-    required = {"客戶／案場", "區域", "施工頻率", "預估工時(分鐘)"}
-    if missing := required - set(df.columns):
-        st.error("缺少必要欄位：" + "、".join(sorted(missing)))
-        st.stop()
-    st.write(f"匯入 {len(df)} 筆資料")
-    if monthly_only:
-        monthly_mask = df["施工頻率"].map(frequency).gt(0)
-        monthly_df = df.loc[monthly_mask].copy()
-        st.info(f"本次只排每月固定客戶：{len(monthly_df)} 家；暫不安排其他 {len(df) - len(monthly_df)} 家（不列入待排）。")
-        df_for_schedule = monthly_df
-    else:
-        df_for_schedule = df
-    if source == "已儲存客戶（不用上傳）":
-        st.caption("目前選擇永久資料庫，請使用上方「產生本月排班（永久客戶資料庫）」按鈕；Excel 不會取代資料庫名單。")
-    if source == "本次上傳的 Excel" and st.button("產生試排班", type="primary"):
-        st.session_state.pop("calendar_editor", None)
-        result = allocate(df_for_schedule, month, buffer, max_jobs, leave, day_end_minutes)
-        if configured():
-            try:
-                save_month(month_key, result[0], result[1])
-                st.session_state["schedule_result"] = result
-                st.success("已自動儲存 " + month_key)
-            except Exception as exc:
-                st.error(f"資料庫儲存失敗：{exc}")
-        else:
-            st.session_state["schedule_result"] = result
-if not files and due and not monthly_only and source != "已儲存客戶（不用上傳）":
-    st.info(f"本月有 {len(due)} 家跨月客戶，無須重新上傳 Excel。")
-    if st.button("產生跨月客戶試排班"):
-        result = allocate(pd.DataFrame(due), month, buffer, max_jobs, leave, day_end_minutes)
-        try:
-            save_month(month_key, result[0], result[1])
-            st.session_state["schedule_result"] = result
-            st.success("已儲存；注意本操作會覆蓋該月原班表。")
-        except Exception as exc:
-            st.error("儲存失敗：" + str(exc))
-
-if "schedule_result" in st.session_state:
-        st.markdown('<div class="yl-section-label"><span>04</span>班表與查詢</div>', unsafe_allow_html=True)
-        scheduled, pending = st.session_state["schedule_result"]
-        st.subheader("搜尋店家排班")
-        search_shop = st.text_input("輸入店家名稱（可輸入部分名稱）", key="shop_search", placeholder="例如：全聯")
-        search_all_months = st.checkbox("搜尋所有已儲存月份（不限目前月份）", value=True, key="shop_search_all")
-        if search_shop.strip():
-            keyword = search_shop.strip()
-            found = find_shop_rows(scheduled, keyword)
-            pending_found = find_shop_rows(pending, keyword)
-            if not found.empty:
-                found["排班月份"] = month_key
-            if not pending_found.empty:
-                pending_found["排班月份"] = month_key
-            searched_months = {month_key}
-            lookup_failures = []
-            if search_all_months and configured():
-                try:
-                    for entry in list_months():
-                        other_month = str(entry.get("month", ""))
-                        if not other_month or other_month in searched_months:
-                            continue
-                        searched_months.add(other_month)
-                        try:
-                            saved = load_month(other_month)
-                            if not saved:
-                                continue
-                            extra_scheduled = find_shop_rows(pd.DataFrame(saved.get("scheduled") or []), keyword)
-                            extra_pending = find_shop_rows(pd.DataFrame(saved.get("pending") or []), keyword)
-                            if not extra_scheduled.empty:
-                                extra_scheduled["排班月份"] = other_month
-                                found = pd.concat([found, extra_scheduled], ignore_index=True)
-                            if not extra_pending.empty:
-                                extra_pending["排班月份"] = other_month
-                                pending_found = pd.concat([pending_found, extra_pending], ignore_index=True)
-                        except Exception as exc:
-                            lookup_failures.append(f"{other_month}：{exc}")
-                except Exception as exc:
-                    lookup_failures.append(f"無法取得月份清單：{exc}")
-            if not found.empty:
-                st.success(f"找到 {len(found)} 筆已排班紀錄")
-                display_cols = [c for c in ["店家", "排班月份", "日期", "開始", "結束", "師傅", "協作師傅", "區域", "第幾次"] if c in found.columns]
-                sort_cols = [c for c in ["日期", "開始"] if c in found.columns]
-                shown = found[display_cols]
-                st.dataframe(shown.sort_values(sort_cols) if sort_cols else shown, use_container_width=True, hide_index=True)
-            if not pending_found.empty:
-                st.warning(f"另有 {len(pending_found)} 筆待排／待確認")
-                st.dataframe(pending_found, use_container_width=True, hide_index=True)
-            # Search the permanent customer registry too. A customer with no
-            # scheduled visits must still be findable by name.
-            matching_customers = [
+with tab_customers:
+    st.subheader("客戶與完工")
+    with st.expander("跨月客戶與完工登記"):
+        st.caption("這裡搜尋的是全部永久客戶，包括尚未排入班表的跨月客戶；搜尋到客戶不代表已排班。")
+        if saved_customers:
+            customer_lookup = st.text_input("搜尋永久客戶（包含未排班）", key="completed_customer_search",
+                                            placeholder="例如：益壽")
+            customer_matches = [
                 r for r in saved_customers
-                if normalize_shop_search(keyword) in normalize_shop_search(r["customer_key"])
-                or normalize_shop_search(keyword) in normalize_shop_search(
+                if not customer_lookup.strip()
+                or normalize_shop_search(customer_lookup) in normalize_shop_search(r["customer_key"])
+                or normalize_shop_search(customer_lookup) in normalize_shop_search(
                     (r.get("details") or {}).get("客戶／案場", ""))
             ]
-            if matching_customers:
-                st.info(f"永久客戶資料庫另找到 {len(matching_customers)} 家（不代表已排入班表）")
-                registry_rows = []
-                for r in matching_customers:
-                    details = r.get("details") or {}
-                    last = parse_date(r.get("last_completed"))
-                    freq = details.get("施工頻率", "")
-                    if frequency(freq):
-                        status = "每月固定客戶；請查看是否已產生本月班表"
-                    elif cycle_months(freq) and last is None:
-                        status = "跨月客戶，尚未登記上次完工；本月是否到期需確認"
-                        if monthly_only:
-                            status += "；目前只排每月固定客戶"
-                    elif cycle_months(freq):
-                        months_since = elapsed_months(last, month)
-                        status = ("本月週期到期" if months_since >= cycle_months(freq)
-                                  and months_since % cycle_months(freq) == 0
-                                  else "依完工日期計算，本月尚未到期")
-                        if monthly_only:
-                            status += "；目前只排每月固定客戶"
+            st.caption(f"找到 {len(customer_matches)} 家永久客戶")
+            if customer_matches:
+                st.dataframe(pd.DataFrame([
+                    {"客戶": r["customer_key"],
+                     "頻率": (r.get("details") or {}).get("施工頻率", ""),
+                     "上次完工": r.get("last_completed") or "未登記",
+                     "最低派工人數": (r.get("details") or {}).get("最低派工人數", "1"),
+                     "施工備註": (r.get("details") or {}).get("特殊限制／備註", "")}
+                    for r in customer_matches]), hide_index=True, use_container_width=True)
+                selected = st.selectbox("選擇完工客戶",
+                                        [r["customer_key"] for r in customer_matches])
+                completed = st.date_input("實際完工日期", date.today(), key="completed_date")
+                if st.button("確認完工"):
+                    try:
+                        mark_completed(selected, completed.isoformat())
+                        st.success("完工日期已保存")
+                        st.rerun()
+                    except Exception as exc:
+                        st.error("儲存失敗：" + str(exc))
+            else:
+                st.info("永久客戶資料庫沒有符合名稱的客戶；可試著縮短搜尋字。")
+
+    # 每月固定客戶與跨月到期客戶都應列入「本月應排」；
+    # 「跨月客戶與完工登記」本身是完整客戶名冊，不是已排班紀錄。
+    monthly_customers = []
+    due = []
+    missing_dates = []
+    unrecognized_customers = []
+    for record in saved_customers:
+        details = dict(record.get("details") or {})
+        if not str(details.get("客戶／案場", "")).strip():
+            continue
+        monthly_visits = frequency(details.get("施工頻率", ""))
+        if monthly_visits:
+            monthly_customers.append(details)
+            continue
+        continuous = continuous_months(details.get("施工頻率", ""))
+        if continuous:
+            distance = month_distance(details.get("_首次排班月份", ""), month)
+            if distance is not None and 0 <= distance < continuous:
+                due.append(details)
+            elif distance is None:
+                missing_dates.append(record["customer_key"])
+            continue
+        cycle = cycle_months(details.get("施工頻率", ""))
+        if not cycle:
+            unrecognized_customers.append(details)
+            continue
+        last = parse_date(record.get("last_completed"))
+        if last is None:
+            if details.get("_首次排班月份") == month_key:
+                due.append(details)
+            else:
+                missing_dates.append(record["customer_key"])
+        elif elapsed_months(last, month) >= cycle and elapsed_months(last, month) % cycle == 0:
+            details["上次施工日期"] = last.isoformat()
+            due.append(details)
+    monthly_visits_total = sum(frequency(r.get("施工頻率", "")) for r in monthly_customers)
+    with st.sidebar:
+        st.divider()
+        st.subheader(f"{month:%Y/%m} 應排提醒")
+        st.write(f"每月固定 {len(monthly_customers)} 家 · {monthly_visits_total} 趟")
+        st.write(f"跨月到期 {len(due)} 家")
+        if monthly_only and due:
+            st.caption("目前只排每月固定客戶，跨月到期及連續施工案件暫不加入。")
+        if missing_dates:
+            st.info(f"{len(missing_dates)} 家跨月客戶尚無完工日期且非首次排班月；不會擅自推進週期")
+        if unrecognized_customers:
+            st.warning(f"{len(unrecognized_customers)} 家施工頻率無法辨識，請檢查客戶資料")
+
+    # 獨立跨月名冊：所有非每月固定客戶都看得見，包含尚未到期與未排班者。
+    cross_month_records = [
+        r for r in saved_customers
+        if not frequency((r.get("details") or {}).get("施工頻率", ""))
+    ]
+    with st.expander(f"跨月客戶名單（{len(cross_month_records)} 家）", expanded=False):
+        cross_cols = st.columns(2)
+        with cross_cols[0]:
+            cross_keyword = st.text_input("搜尋跨月客戶", key="cross_month_keyword", placeholder="例如：益壽、松川")
+        with cross_cols[1]:
+            cross_filter = st.selectbox("跨月狀態", ["全部", "本月應排", "待確認", "尚未到期／已結束"],
+                                        key="cross_month_filter")
+        cross_rows = []
+        for record in cross_month_records:
+            info = cross_month_info(record, month, cycle_months)
+            details = record.get("details") or {}
+            status = info["本月狀態"]
+            if cross_keyword.strip() and normalize_shop_search(cross_keyword) not in normalize_shop_search(record["customer_key"]):
+                continue
+            if cross_filter == "本月應排" and not info["是否本月應排"]:
+                continue
+            if cross_filter == "待確認" and "待確認" not in status:
+                continue
+            if cross_filter == "尚未到期／已結束" and (info["是否本月應排"] or "待確認" in status):
+                continue
+            cross_rows.append({
+                "客戶": record["customer_key"], "區域": details.get("區域", ""),
+                "施工頻率": details.get("施工頻率", ""),
+                "預計施工月份": info["預計施工月份"],
+                "本月狀態": status,
+                "上次完工": record.get("last_completed") or "未登記",
+                "最低派工人數": details.get("最低派工人數", "1"),
+                "施工備註": details.get("特殊限制／備註", "")
+            })
+        st.caption(f"跨月客戶共 {len(cross_month_records)} 家，符合篩選 {len(cross_rows)} 家")
+        if cross_rows:
+            st.dataframe(pd.DataFrame(cross_rows), hide_index=True, use_container_width=True)
+        else:
+            st.info("目前沒有符合條件的跨月客戶。")
+    songchuan_registry = [
+        r for r in saved_customers if is_songchuan(
+            (r.get("details") or {}).get("客戶／案場", r["customer_key"]))
+    ]
+    if songchuan_registry:
+        with st.expander(f"松川精密｜同日施工群組（{len(songchuan_registry)} 處）"):
+            st.caption("所有當月應施作據點須集中同一天，每處兩位師傅；連續三／六個月的據點也會依首排月份判定。")
+            st.dataframe(pd.DataFrame([
+                {"據點": r["customer_key"],
+                 "施工頻率": (r.get("details") or {}).get("施工頻率", ""),
+                 "本月狀態": ("每月固定" if frequency((r.get("details") or {}).get("施工頻率", ""))
+                              else cross_month_info(r, month, cycle_months)["本月狀態"]),
+                 "最低派工人數": (r.get("details") or {}).get("最低派工人數", "2")}
+                for r in songchuan_registry
+            ]), hide_index=True, use_container_width=True)
+            expected_songchuan = {
+                r["customer_key"] for r in songchuan_registry
+                if frequency((r.get("details") or {}).get("施工頻率", ""))
+                or cross_month_info(r, month, cycle_months)["是否本月應排"]
+            }
+            if "schedule_result" in st.session_state:
+                existing_schedule = st.session_state["schedule_result"][0]
+                if not existing_schedule.empty and "店家" in existing_schedule.columns:
+                    song_saved = existing_schedule[
+                        existing_schedule["店家"].fillna("").astype(str).map(is_songchuan)]
+                    actual_names = set(song_saved["店家"].astype(str)) if not song_saved.empty else set()
+                    missing_songchuan = sorted(expected_songchuan - actual_names)
+                    dates_used = sorted(song_saved["日期"].astype(str).unique()) if not song_saved.empty else []
+                    missing_crew = (not song_saved.empty and
+                                    ("協作師傅" not in song_saved.columns or
+                                     song_saved["協作師傅"].fillna("").astype(str).str.strip().eq("").any()))
+                    if len(dates_used) > 1 or missing_crew or missing_songchuan:
+                        st.warning("本月已儲存的松川班表尚未符合全部同日雙人規則。"
+                                   + (("分散日期：" + "、".join(dates_used) + "。") if len(dates_used) > 1 else "")
+                                   + (("尚缺：" + "、".join(missing_songchuan) + "。") if missing_songchuan else "")
+                                   + ("有單人施工紀錄。" if missing_crew else "")
+                                   + "重新產生本月班表會覆蓋舊班表，請先確認其他客戶的安排。")
+                    elif actual_names:
+                        st.success(f"本月松川已排 {len(actual_names)} 處，集中同一天且每處兩位師傅。")
+
+    if missing_dates:
+        with st.expander(f"跨月待確認：{len(missing_dates)} 家缺少完工／首排依據，尚未列入本月排班"):
+            missing_keys = set(missing_dates)
+            st.caption("這些客戶仍在永久資料庫。請核對施工備註與週期，不要把預計施工月份當作已完工日期。")
+            st.dataframe(pd.DataFrame([
+                {"客戶": r["customer_key"],
+                 "施工頻率": (r.get("details") or {}).get("施工頻率", ""),
+                 "施工備註": (r.get("details") or {}).get("特殊限制／備註", ""),
+                 "最低派工人數": (r.get("details") or {}).get("最低派工人數", "1")}
+                for r in saved_customers if r["customer_key"] in missing_keys
+            ]), hide_index=True, use_container_width=True)
+
+    st.subheader("永久客戶資料庫")
+    st.caption("第一次匯入 Excel 後，按「儲存客戶到資料庫」。以後直接選「已儲存客戶」排班，不用重新上傳。")
+    if not configured():
+        st.warning("永久客戶資料庫需要 Supabase 連線。")
+    elif not saved_customers:
+        st.info("資料庫尚無客戶。先上傳 Excel，再按儲存客戶。")
+    else:
+        st.caption(f"已儲存 {len(saved_customers)} 家客戶")
+        with st.expander("查看及修改客戶資料"):
+            keyword = st.text_input("搜尋客戶名稱", key="customer_search")
+            matching = [r for r in saved_customers
+                        if normalize_shop_search(keyword) in normalize_shop_search(r["customer_key"])]
+            if matching:
+                chosen = st.selectbox("選擇客戶", [r["customer_key"] for r in matching], key="customer_edit_key")
+                selected_record = next(r for r in matching if r["customer_key"] == chosen)
+                original = dict(selected_record.get("details") or {})
+                editable_fields = ["客戶／案場", "區域", "施工頻率", "預估工時(分鐘)", "可施工星期", "建議施工時間", "指定防治師", "最低派工人數"]
+                with st.form("customer_edit_form"):
+                    changes = {}
+                    for field in editable_fields:
+                        changes[field] = st.text_input(field, value=str(original.get(field, "")))
+                    save_changes = st.form_submit_button("儲存客戶修改")
+                if save_changes:
+                    if not changes["客戶／案場"].strip() or not changes["施工頻率"].strip():
+                        st.error("客戶名稱及施工頻率不可空白")
                     else:
-                        status = "施工頻率尚無法辨識"
-                    registry_rows.append({
-                        "客戶": r["customer_key"], "施工頻率": freq,
-                        "上次完工": r.get("last_completed") or "未登記",
-                        "本月狀態": status,
-                        "最低派工人數": details.get("最低派工人數", "1"),
-                        "施工備註": details.get("特殊限制／備註", "")
-                    })
-                st.dataframe(pd.DataFrame(registry_rows), hide_index=True, use_container_width=True)
-            if lookup_failures:
-                st.warning(f"部分歷史月份無法查詢（{len(lookup_failures)} 個），結果可能不完整。")
-            if found.empty and pending_found.empty:
-                if matching_customers:
-                    st.warning("查得到這家永久客戶，但目前搜尋的月份沒有已排班或待排紀錄。"
-                               "請檢查上次完工日期、施工頻率及是否勾選「只排每月固定客戶」。")
-                elif search_all_months and configured() and not lookup_failures:
-                    st.info(f"已查詢 {len(searched_months)} 個月份，沒有符合的店家；請嘗試縮短關鍵字。")
+                        original.update(changes)
+                        try:
+                            upsert_customers([{"customer_key": chosen, "details": original,
+                                              "last_completed": selected_record.get("last_completed")}])
+                            st.success("客戶資料已更新")
+                            st.rerun()
+                        except Exception as exc:
+                            st.error("更新失敗：" + str(exc))
+
+with tab_generate:
+    st.subheader("重新排班")
+    st.caption("預設使用永久客戶資料庫，按一次即可排當月；會覆蓋本月原班表。")
+    with st.expander("查看完整排班規則", expanded=False):
+        st.write(f"週一至週五 08:00 開始，優先 17:00 前完工；必要時可延長至 {end_of_day:%H:%M}。11:00–14:30 保留至少 30 分鐘午休。")
+        st.write("同區域優先、鄰近區域可跨區；水林／北港／新港可同日安排，優先補足低工時師傅。")
+        st.write("鄰近區域暫留至少 45 分鐘、其他跨區至少 90 分鐘。交通緩衝僅為估算，正式派工請核對實際地址；未排入案件列入待排。")
+        st.write("益壽國際各案場每次至少兩位師傅；松川精密所有當月據點固定同一天、全程只由同一組兩位師傅依序施工，不得拆成兩組四人。")
+        st.write("松川精密廠內各處預留 5 分鐘移動，並保留至少 30 分鐘午休。原建議 08:00–10:00，兩人施工若不足可暫排至 14:00，但超時時段須先向客戶確認；若無法同日完成則列待排。")
+    source = st.radio("本次排班資料來源", ["已儲存客戶（不用上傳）", "本次上傳的 Excel"],
+                      horizontal=True, index=0 if saved_customers else 1)
+    with st.expander("匯入 Excel／CSV｜新增或更新客戶時使用"):
+        files = st.file_uploader("一次匯入多個客戶 Excel（.xlsx）或 CSV",
+                                 type=["xlsx", "csv"], accept_multiple_files=True)
+    stored_df = pd.DataFrame([dict(r.get("details") or {}) for r in saved_customers]) if saved_customers else pd.DataFrame()
+    if not stored_df.empty:
+        completed_lookup = {r["customer_key"]: r.get("last_completed") for r in saved_customers}
+        if "上次施工日期" not in stored_df.columns:
+            stored_df["上次施工日期"] = ""
+        stored_df["上次施工日期"] = stored_df.apply(
+            lambda r: completed_lookup.get(customer_key(r)) or r.get("上次施工日期", ""), axis=1)
+        if "_首次排班月份" not in stored_df.columns:
+            stored_df["_首次排班月份"] = month_key
+
+    # 將「永久客戶資料庫」的應排名單和產生按鈕放在一起；
+    # 不必重新上傳 Excel，且每月固定客戶不依賴上次完工日期。
+    if source == "已儲存客戶（不用上傳）":
+        st.caption(f"{month:%Y 年 %m 月}｜排班預覽")
+        selected_customers = monthly_customers if monthly_only else monthly_customers + due
+        st.caption(
+            f"永久資料庫：每月固定 {len(monthly_customers)} 家（{monthly_visits_total} 趟），"
+            f"跨月本月到期 {len(due)} 家；本次將安排 {len(selected_customers)} 家。"
+        )
+        if monthly_only and due:
+            st.caption("如要同時安排跨月到期與連續施工客戶，請取消上方「本次只排每月固定客戶」勾選。")
+        if missing_dates:
+            st.warning(f"另有 {len(missing_dates)} 家跨月客戶尚未登記上次完工，未判定本月是否應排。"
+                       "請到上方「跨月待確認」核對；這些客戶沒有從資料庫消失。")
+        if selected_customers:
+            with st.expander(f"查看 {month:%Y/%m} 本次應排的 {len(selected_customers)} 家客戶"):
+                preview = pd.DataFrame(selected_customers).copy()
+                preview["排班類型"] = ["每月固定"] * len(monthly_customers) + (
+                    [] if monthly_only else ["跨月到期"] * len(due))
+                show_cols = [c for c in ["客戶／案場", "施工頻率", "區域", "排班類型"] if c in preview.columns]
+                st.dataframe(preview[show_cols], use_container_width=True, hide_index=True)
+            if st.button(f"📅 產生 {month:%Y 年 %m 月} 排班（永久客戶資料庫）",
+                         type="primary", key="generate_saved_month"):
+                st.session_state.pop("calendar_editor", None)
+                result = allocate(pd.DataFrame(selected_customers), month, buffer, max_jobs, leave, day_end_minutes)
+                try:
+                    save_month(month_key, result[0], result[1])
+                    st.session_state["schedule_result"] = result
+                    st.success(f"{month_key} 已儲存：已排 {len(result[0])} 趟、待排 {len(result[1])} 趟。重新試排會覆蓋該月舊版，不影響其他月份。")
+                except Exception as exc:
+                    st.error("排班儲存失敗：" + str(exc))
+        else:
+            st.warning("本月沒有符合目前勾選條件的客戶。請檢查客戶施工頻率，或取消「只排每月固定客戶」。")
+        if unrecognized_customers:
+            with st.expander(f"⚠ {len(unrecognized_customers)} 家施工頻率無法辨識，未自動安排"):
+                unknown = pd.DataFrame(unrecognized_customers)
+                st.dataframe(unknown[[c for c in ["客戶／案場", "施工頻率"] if c in unknown.columns]],
+                             hide_index=True, use_container_width=True)
+
+    LEGACY_COLUMNS = ["客戶編號", "客戶／案場", "地址", "地址查詢狀態", "區域", "防治項目", "施工頻率", "可施工星期", "原始施工時間"]
+
+    def import_customer_sheet(uploaded):
+        """支援標準欄名表及舊版九欄、無標題的排班時間表。"""
+        is_excel = uploaded.name.lower().endswith(".xlsx")
+        raw = (pd.read_excel(uploaded, header=None, dtype=str, engine="openpyxl")
+               if is_excel else pd.read_csv(uploaded, header=None, dtype=str, encoding="utf-8-sig"))
+        raw = raw.fillna("")
+        if raw.empty:
+            return pd.DataFrame()
+        first = [str(x).strip() for x in raw.iloc[0].tolist()]
+        if {"客戶／案場", "施工頻率", "區域"}.issubset(set(first)):
+            raw.columns = first
+            frame = raw.iloc[1:].copy()
+        elif len(raw.columns) == 9:
+            raw.columns = LEGACY_COLUMNS
+            frame = raw.copy()
+            # 舊表最後一欄有單一時間、時間區間和文字備註；只自動採用單一 HH:MM。
+            import re
+            def single_time(value):
+                value = str(value).strip()
+                match = re.fullmatch(r"(\\d{1,2}):(\\d{2})(?::00)?", value)
+                if not match: return ""
+                hour, minute = int(match.group(1)), int(match.group(2))
+                return f"{hour:02d}:{minute:02d}" if hour < 24 and minute < 60 else ""
+            frame["建議施工時間"] = frame["原始施工時間"].map(single_time)
+            frame["預估工時(分鐘)"] = "60"
+            frame["工時來源"] = "預設60分鐘，請確認"
+        else:
+            raise ValueError("無法辨識欄位：請使用有標題的標準 Excel，或九欄無標題的排班時間表")
+        frame.columns = frame.columns.astype(str).str.strip()
+        frame = frame.fillna("")
+        frame = frame[frame["客戶／案場"].astype(str).str.strip().ne("")].copy()
+        if "預估工時(分鐘)" not in frame.columns:
+            frame["預估工時(分鐘)"] = "60"
+            frame["工時來源"] = "預設60分鐘，請確認"
+        return frame.reset_index(drop=True)
+
+    if files:
+        frames = []
+        for uploaded in files:
+            try:
+                frame = import_customer_sheet(uploaded)
+                frames.append((uploaded.name, frame))
+            except Exception as exc:
+                st.error(f'{uploaded.name} 無法讀取：{exc}')
+        required = {'客戶／案場', '區域', '施工頻率', '預估工時(分鐘)'}
+        valid = []
+        for filename, frame in frames:
+            missing_cols = required - set(frame.columns)
+            if missing_cols:
+                st.warning(f'{filename} 缺少欄位：{chr(12289).join(sorted(missing_cols))}；已略過')
+            else:
+                valid.append(frame)
+                st.success(f'{filename}：讀取 {len(frame)} 筆')
+                if "工時來源" in frame.columns:
+                    st.warning("這份舊格式沒有施工工時欄，暫以每案 60 分鐘匯入；請先確認工時。複雜時間備註已保留在「原始施工時間」，不會擅自設定固定開工時間。")
+        if not valid:
+            st.error('沒有符合必要欄位的檔案，請檢查 Excel 第一個工作表。')
+            st.stop()
+        df = pd.concat(valid, ignore_index=True)
+        if configured() and st.button("💾 儲存這批 Excel 客戶到永久資料庫"):
+            try:
+                previous_records = {r["customer_key"]: r for r in saved_customers}
+                records = []
+                for _, customer in df.iterrows():
+                    key = customer_key(customer)
+                    if not key: continue
+                    previous = previous_records.get(key, {})
+                    details = {str(k): str(v) for k, v in customer.items()}
+                    details["_首次排班月份"] = (previous.get("details") or {}).get("_首次排班月份") or month_key
+                    # Reimporting Excel must not erase permanent crew-size requirements.
+                    if not str(details.get("最低派工人數", "")).strip():
+                        existing_minimum = (previous.get("details") or {}).get("最低派工人數")
+                        if existing_minimum is not None:
+                            details["最低派工人數"] = str(existing_minimum)
+                    imported_last = parse_date(customer.get("上次施工日期", ""))
+                    records.append({"customer_key": key, "details": details,
+                                    "last_completed": (parse_date(previous.get("last_completed")) or imported_last).isoformat() if (parse_date(previous.get("last_completed")) or imported_last) else None})
+                if records:
+                    upsert_customers(records)
+                    st.success(f"已永久保存／更新 {len(records)} 家客戶；下次不用上傳 Excel。")
+                    st.rerun()
                 else:
-                    st.info("目前查詢範圍沒有符合的店家；請確認月份、資料庫連線或縮短關鍵字。")
-        st.subheader(f"已排：{len(scheduled)} 趟")
-        st.dataframe(scheduled, use_container_width=True)
-        st.subheader(f"待確認／待排：{len(pending)} 趟")
-        st.dataframe(pending, use_container_width=True)
+                    st.warning("Excel 沒有可儲存的客戶")
+            except Exception as exc:
+                st.error("客戶資料儲存失敗：" + str(exc))
+        if due and not monthly_only:
+            keys = {customer_key(r) for _, r in df.iterrows()}
+            extra = [r for r in due if customer_key(r) not in keys]
+            if extra:
+                df = pd.concat([df, pd.DataFrame(extra)], ignore_index=True)
+                st.info(f"已自動帶入 {len(extra)} 家跨月客戶")
+        st.caption(f'已合併 {len(valid)} 個檔案，共 {len(df)} 筆。請留意重複資料不會自動去除。')
+        required = {"客戶／案場", "區域", "施工頻率", "預估工時(分鐘)"}
+        if missing := required - set(df.columns):
+            st.error("缺少必要欄位：" + "、".join(sorted(missing)))
+            st.stop()
+        st.write(f"匯入 {len(df)} 筆資料")
+        if monthly_only:
+            monthly_mask = df["施工頻率"].map(frequency).gt(0)
+            monthly_df = df.loc[monthly_mask].copy()
+            st.info(f"本次只排每月固定客戶：{len(monthly_df)} 家；暫不安排其他 {len(df) - len(monthly_df)} 家（不列入待排）。")
+            df_for_schedule = monthly_df
+        else:
+            df_for_schedule = df
+        if source == "已儲存客戶（不用上傳）":
+            st.caption("目前選擇永久資料庫，請使用上方「產生本月排班（永久客戶資料庫）」按鈕；Excel 不會取代資料庫名單。")
+        if source == "本次上傳的 Excel" and st.button("產生試排班", type="primary"):
+            st.session_state.pop("calendar_editor", None)
+            result = allocate(df_for_schedule, month, buffer, max_jobs, leave, day_end_minutes)
+            if configured():
+                try:
+                    save_month(month_key, result[0], result[1])
+                    st.session_state["schedule_result"] = result
+                    st.success("已自動儲存 " + month_key)
+                except Exception as exc:
+                    st.error(f"資料庫儲存失敗：{exc}")
+            else:
+                st.session_state["schedule_result"] = result
+    if not files and due and not monthly_only and source != "已儲存客戶（不用上傳）":
+        st.info(f"本月有 {len(due)} 家跨月客戶，無須重新上傳 Excel。")
+        if st.button("產生跨月客戶試排班"):
+            result = allocate(pd.DataFrame(due), month, buffer, max_jobs, leave, day_end_minutes)
+            try:
+                save_month(month_key, result[0], result[1])
+                st.session_state["schedule_result"] = result
+                st.success("已儲存；注意本操作會覆蓋該月原班表。")
+            except Exception as exc:
+                st.error("儲存失敗：" + str(exc))
+
+with tab_search:
+    st.subheader("搜尋店家")
+    scheduled, pending = st.session_state.get("schedule_result", (pd.DataFrame(), pd.DataFrame()))
+    search_shop = st.text_input("輸入店家名稱（可輸入部分名稱）", key="shop_search", placeholder="例如：全聯")
+    search_all_months = st.checkbox("包含其他已儲存月份", value=True, key="shop_search_all")
+    if search_shop.strip():
+        keyword = search_shop.strip()
+        found = find_shop_rows(scheduled, keyword)
+        pending_found = find_shop_rows(pending, keyword)
+        if not found.empty:
+            found["排班月份"] = month_key
+        if not pending_found.empty:
+            pending_found["排班月份"] = month_key
+        searched_months = {month_key}
+        lookup_failures = []
+        if search_all_months and configured():
+            try:
+                for entry in list_months():
+                    other_month = str(entry.get("month", ""))
+                    if not other_month or other_month in searched_months:
+                        continue
+                    searched_months.add(other_month)
+                    try:
+                        saved = load_month(other_month)
+                        if not saved:
+                            continue
+                        extra_scheduled = find_shop_rows(pd.DataFrame(saved.get("scheduled") or []), keyword)
+                        extra_pending = find_shop_rows(pd.DataFrame(saved.get("pending") or []), keyword)
+                        if not extra_scheduled.empty:
+                            extra_scheduled["排班月份"] = other_month
+                            found = pd.concat([found, extra_scheduled], ignore_index=True)
+                        if not extra_pending.empty:
+                            extra_pending["排班月份"] = other_month
+                            pending_found = pd.concat([pending_found, extra_pending], ignore_index=True)
+                    except Exception as exc:
+                        lookup_failures.append(f"{other_month}：{exc}")
+            except Exception as exc:
+                lookup_failures.append(f"無法取得月份清單：{exc}")
+        if not found.empty:
+            st.success(f"找到 {len(found)} 筆已排班紀錄")
+            display_cols = [c for c in ["店家", "排班月份", "日期", "開始", "結束", "師傅", "協作師傅", "區域", "第幾次"] if c in found.columns]
+            sort_cols = [c for c in ["日期", "開始"] if c in found.columns]
+            shown = found[display_cols]
+            st.dataframe(shown.sort_values(sort_cols) if sort_cols else shown, use_container_width=True, hide_index=True)
+        if not pending_found.empty:
+            st.warning(f"另有 {len(pending_found)} 筆待排／待確認")
+            st.dataframe(pending_found, use_container_width=True, hide_index=True)
+        # Search the permanent customer registry too. A customer with no
+        # scheduled visits must still be findable by name.
+        matching_customers = [
+            r for r in saved_customers
+            if normalize_shop_search(keyword) in normalize_shop_search(r["customer_key"])
+            or normalize_shop_search(keyword) in normalize_shop_search(
+                (r.get("details") or {}).get("客戶／案場", ""))
+        ]
+        if matching_customers:
+            st.info(f"永久客戶資料庫另找到 {len(matching_customers)} 家（不代表已排入班表）")
+            registry_rows = []
+            for r in matching_customers:
+                details = r.get("details") or {}
+                last = parse_date(r.get("last_completed"))
+                freq = details.get("施工頻率", "")
+                if frequency(freq):
+                    status = "每月固定客戶；請查看是否已產生本月班表"
+                elif cycle_months(freq) and last is None:
+                    status = "跨月客戶，尚未登記上次完工；本月是否到期需確認"
+                    if monthly_only:
+                        status += "；目前只排每月固定客戶"
+                elif cycle_months(freq):
+                    months_since = elapsed_months(last, month)
+                    status = ("本月週期到期" if months_since >= cycle_months(freq)
+                              and months_since % cycle_months(freq) == 0
+                              else "依完工日期計算，本月尚未到期")
+                    if monthly_only:
+                        status += "；目前只排每月固定客戶"
+                else:
+                    status = "施工頻率尚無法辨識"
+                registry_rows.append({
+                    "客戶": r["customer_key"], "施工頻率": freq,
+                    "上次完工": r.get("last_completed") or "未登記",
+                    "本月狀態": status,
+                    "最低派工人數": details.get("最低派工人數", "1"),
+                    "施工備註": details.get("特殊限制／備註", "")
+                })
+            st.dataframe(pd.DataFrame(registry_rows), hide_index=True, use_container_width=True)
+        if lookup_failures:
+            st.warning(f"部分歷史月份無法查詢（{len(lookup_failures)} 個），結果可能不完整。")
+        if found.empty and pending_found.empty:
+            if matching_customers:
+                st.warning("查得到這家永久客戶，但目前搜尋的月份沒有已排班或待排紀錄。"
+                           "請檢查上次完工日期、施工頻率及是否勾選「只排每月固定客戶」。")
+            elif search_all_months and configured() and not lookup_failures:
+                st.info(f"已查詢 {len(searched_months)} 個月份，沒有符合的店家；請嘗試縮短關鍵字。")
+            else:
+                st.info("目前查詢範圍沒有符合的店家；請確認月份、資料庫連線或縮短關鍵字。")
+
+with tab_schedule:
+    st.subheader(f"{month:%Y 年 %m 月} 班表")
+    if "schedule_result" not in st.session_state:
+        st.info("這個月份還沒有班表。請切換到「重新排班」建立，或從左側歷史月份查看。")
+    else:
+        scheduled, pending = st.session_state["schedule_result"]
+        metrics = st.columns(3)
+        metrics[0].metric("已排工作", f"{len(scheduled)} 趟")
+        metrics[1].metric("待排／待確認", f"{len(pending)} 趟")
+        metrics[2].metric("排班師傅", "A · B · C · D")
+        if not pending.empty:
+            st.warning(f"還有 {len(pending)} 趟待排或待確認，請展開下方待排清單。")
+        if not scheduled.empty:
+            day_options = sorted(scheduled["日期"].dropna().astype(str).unique().tolist())
+            filter_day, filter_tech = st.columns([2, 1])
+            with filter_day:
+                selected_day = st.selectbox("查看日期", day_options + ["整月"],
+                                            key="simple_schedule_day", index=0)
+            with filter_tech:
+                selected_tech = st.selectbox("查看師傅", ["全部", "A", "B", "C", "D"],
+                                             key="simple_schedule_tech")
+            visible = scheduled if selected_day == "整月" else scheduled[
+                scheduled["日期"].astype(str) == selected_day
+            ]
+            if selected_tech != "全部":
+                assistants = visible["協作師傅"] if "協作師傅" in visible.columns else pd.Series("", index=visible.index)
+                visible = visible[(visible["師傅"] == selected_tech) | (assistants == selected_tech)]
+            columns = [c for c in ["開始", "結束", "店家", "區域", "師傅", "協作師傅", "日期", "第幾次"]
+                       if c in visible.columns]
+            if visible.empty:
+                st.info("這個日期／師傅沒有安排工作。")
+            else:
+                st.dataframe(visible.sort_values(["日期", "開始"])[columns],
+                             use_container_width=True, hide_index=True)
+            st.caption("切換日期或師傅就能快速查看；完整清單與修改功能收在下方。")
+        with st.expander(f"整月完整班表（{len(scheduled)} 趟）", expanded=False):
+            st.dataframe(scheduled, use_container_width=True, hide_index=True)
+        with st.expander(f"待排與待確認（{len(pending)} 趟）", expanded=False):
+            if pending.empty:
+                st.caption("目前沒有待排工作。")
+            else:
+                st.dataframe(pending, use_container_width=True, hide_index=True)
         output = io.BytesIO()
         with pd.ExcelWriter(output, engine="openpyxl") as writer:
             scheduled.to_excel(writer, sheet_name="排程明細", index=False)
             pending.to_excel(writer, sheet_name="待排清單", index=False)
         st.download_button("下載試排 Excel", output.getvalue(), "排班試排.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
-        edited, issues = show_calendar(scheduled, leave, buffer, max_jobs, day_end_minutes)
-        if not issues and not edited.fillna("").reset_index(drop=True).equals(
-                scheduled.reindex(columns=edited.columns).fillna("").reset_index(drop=True)):
-            if configured():
-                try:
-                    save_month(month_key, edited, pending)
-                    st.session_state["schedule_result"] = (edited.copy(), pending)
-                    st.success("手動調整已自動儲存")
-                    st.rerun()
-                except Exception as exc:
-                    st.error(f"自動儲存失敗：{exc}")
-            else:
-                st.warning("尚未設定資料庫，修改無法永久保存。")
+        with st.expander("週曆與手動調整（進階功能）", expanded=False):
+            edited, issues = show_calendar(scheduled, leave, buffer, max_jobs, day_end_minutes)
+            if not issues and not edited.fillna("").reset_index(drop=True).equals(
+                    scheduled.reindex(columns=edited.columns).fillna("").reset_index(drop=True)):
+                if configured():
+                    try:
+                        save_month(month_key, edited, pending)
+                        st.session_state["schedule_result"] = (edited.copy(), pending)
+                        st.success("手動調整已自動儲存")
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"自動儲存失敗：{exc}")
+                else:
+                    st.warning("尚未設定資料庫，修改無法永久保存。")
