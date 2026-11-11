@@ -807,7 +807,7 @@ with tab_customers:
                         )
                         first_month = st.text_input(
                             "首次排班月份（YYYY-MM）",
-                            value=str(original.get("_首次排班月份", "") if selected_record else month_key),
+                            value=str((original.get("_首次排班月份") or "") if selected_record else month_key),
                             key=form_prefix + "_first_month"
                         )
                         last_completed_text = st.text_input(
