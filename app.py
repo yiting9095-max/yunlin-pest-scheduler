@@ -1367,7 +1367,17 @@ with tab_schedule:
         st.download_button("下載試排 Excel", output.getvalue(), "排班試排.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
         with st.expander("週曆與手動調整（進階功能）", expanded=False):
-            edited, issues = show_calendar(scheduled, leave, buffer, max_jobs, day_end_minutes)
+            week_limits = {}
+            for record in saved_customers:
+                details = record.get("details") or {}
+                weeks, week_error = parse_limited_weeks(details.get("特殊限制／備註", ""))
+                if weeks and not week_error:
+                    customer_name = str(details.get("客戶／案場") or record["customer_key"]).strip()
+                    week_limits[customer_name] = weeks
+            edited, issues = show_calendar(
+                scheduled, leave, buffer, max_jobs, day_end_minutes,
+                week_limits=week_limits
+            )
             if not issues and not edited.fillna("").reset_index(drop=True).equals(
                     scheduled.reindex(columns=edited.columns).fillna("").reset_index(drop=True)):
                 if configured():
