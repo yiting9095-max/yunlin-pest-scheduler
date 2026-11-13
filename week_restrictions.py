@@ -109,6 +109,16 @@ def month_last_week(day):
     return (first_weekday + last_day - 1) // 7 + 1
 
 
+def month_week_ranges(month):
+    """Return (week_number, first_day, last_day) for each calendar week."""
+    first_weekday, last_day = calendar.monthrange(month.year, month.month)
+    return [
+        (week, max(1, 1 + (week - 1) * 7 - first_weekday),
+         min(last_day, week * 7 - first_weekday))
+        for week in range(1, month_last_week(month) + 1)
+    ]
+
+
 def visit_week_limits(weeks, count, month):
     """Assign one visit to each specified week when visits == unique weeks.
 
