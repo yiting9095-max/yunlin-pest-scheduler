@@ -9,6 +9,7 @@ from schedule_store import configured, load_month, save_month, list_months, load
 from schedule_repair import rescue_pending, pending_reason
 from schedule_fallback import shift_unplaced_pairs
 from team_rules import required_staff
+from customer_constraints import effective_weekdays, customer_start_options
 from cross_month import continuous_months, month_distance, cross_month_info, annual_months_from_note
 from songchuan_group import is_songchuan, plan_songchuan_day
 from week_restrictions import (parse_limited_weeks, week_allowed, visit_week_limits,
@@ -408,18 +409,33 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
             pending.append({"店家": name, "原因": f"需要 {min_staff} 人，但目前系統最多支援雙人施工",
                             "建議處理": "請人工安排並確認派工人數"})
             continue
-        pref = minutes(row.get("建議施工時間", ""))
-        open_from, open_until, time_note = time_bounds(
-            row.get("建議施工時間", ""), duration, end_minutes)
+        start_options, time_note = customer_start_options(
+            row.get("建議施工時間", ""), row.get("特殊限制／備註", ""),
+            duration, end_minutes)
         if time_note:
             pending.append({"店家": name, "原因": time_note,
                             "建議處理": str(row.get("建議施工時間", ""))})
             continue
-        if open_until - open_from < duration:
-            pending.append({"店家": name, "原因": "客戶允許時段短於施工工時",
-                            "建議處理": str(row.get("建議施工時間", ""))})
+        pref = minutes(row.get("建議施工時間", ""))
+        if pref not in start_options:
+            pref = None
+        if is_songchuan(name):
+            # The campus uses the original 08:00–10:00 window as a soft
+            # boundary, with tentative extension up to 14:00.
+            open_from, open_until, time_note = time_bounds(
+                row.get("建議施工時間", ""), duration, end_minutes)
+            if time_note:
+                pending.append({"店家": name, "原因": time_note})
+                continue
+        else:
+            open_from = min(start_options)
+            open_until = max(start_options) + duration
+        permitted = effective_weekdays(
+            row.get("可施工星期", ""), row.get("特殊限制／備註", ""))
+        if not permitted:
+            pending.append({"店家": name, "原因": "客戶可施工星期與平日排班規則衝突",
+                            "建議處理": "請確認星期、公休備註及週一至週五排班規則"})
             continue
-        permitted = allowed_days(row.get("可施工星期", ""))
         fixed_tech = str(row.get("指定防治師", "")).strip().upper()
         techs = [fixed_tech] if fixed_tech in "ABCD" and fixed_tech else list("ABCD")
         # Two monthly visits with "限定第1、3週" normally use weeks 1 and 3.
@@ -436,6 +452,7 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
             jobs.append({
                 "name": name, "area": area, "duration": duration,
                 "pref": pref, "open_from": open_from, "open_until": open_until,
+                "start_options": start_options,
                 "permitted": permitted, "techs": techs, "min_staff": min_staff,
                 "weeks": per_visit_weeks[visit],
                 "visit": visit + 1, "earliest": earliest, "latest": latest,
@@ -454,8 +471,11 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
             cursor = max(cursor, min(finish, 870))
         return 870 - cursor >= 30
 
-    def available_slots(appointments, duration, pref, open_from, open_until):
-        slots = [pref] if pref is not None else range(open_from, min(end_minutes, open_until) + 1 - duration, 15)
+    def available_slots(appointments, duration, pref, open_from, open_until,
+                        start_options=None):
+        slots = start_options if start_options is not None else (
+            [pref] if pref is not None else
+            range(open_from, min(end_minutes, open_until) + 1 - duration, 15))
         for begin in slots:
             finish = begin + duration
             if begin < open_from or finish > min(end_minutes, open_until):
@@ -545,7 +565,8 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
                 lead_appointments = occupied[(d, team[0])]
                 for begin, finish in available_slots(
                         lead_appointments, job["duration"], job["pref"],
-                        job["open_from"], job["open_until"]):
+                        job["open_from"], job["open_until"],
+                        job.get("start_options")):
                     workloads, relations, internal_gaps = [], [], 0
                     valid = True
                     for tech in team:
