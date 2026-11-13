@@ -26,6 +26,15 @@ class WeekRestrictionTests(unittest.TestCase):
         self.assertIsNone(parse_limited_weeks("限定第7週")[0])
         self.assertIsNotNone(parse_limited_weeks("限定第7週")[1])
 
+    def test_colloquial_week_joiner_and_ambiguous_shorthand(self):
+        self.assertEqual(parse_limited_weeks("限定第一週跟第二週"),
+                         ({1, 2}, None))
+        self.assertEqual(parse_limited_weeks("限定每月第四、五週"),
+                         ({4, 5}, None))
+        weeks, error = parse_limited_weeks("限定第一週w4")
+        self.assertIsNone(weeks)
+        self.assertIn("W", error)
+
     def test_january_2027_monday_sunday_week_numbers(self):
         # Jan 1 is Friday; Jan 4 is the second week's Monday.
         self.assertEqual(week_of_month(date(2027, 1, 1)), 1)
