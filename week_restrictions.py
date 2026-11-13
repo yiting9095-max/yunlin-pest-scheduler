@@ -15,7 +15,7 @@ import unicodedata
 _CHINESE = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6}
 _NUMBER = r"(?:\d+|[一二三四五六])"
 _ITEM = rf"(?:第\s*)?{_NUMBER}\s*週?"
-_SEPARATOR = r"(?:[、,，/]|或|及|和|與|~|～|-|至|到)"
+_SEPARATOR = r"(?:[、,，/]|或|及|和|與|跟|~|～|-|至|到)"
 _BODY = rf"{_ITEM}(?:\s*{_SEPARATOR}\s*{_ITEM})*"
 _LIMIT = re.compile(
     rf"(?P<prefix>限定週次|限定週數|限制週次|限週次|限定|僅限|只限|只能|限制|指定|限)"
@@ -27,7 +27,7 @@ _LAST_WEEK_ONLY = re.compile(r"\s*(?:每月)?\s*最後(?:一|1)週\s*")
 LAST_WEEK = 0  # Dynamic sentinel: last Monday–Sunday calendar week, 4th/5th/6th.
 _TOKEN = re.compile(rf"(?:第\s*)?(?P<num>{_NUMBER})\s*週?")
 _RANGE = {"~", "～", "-", "至", "到"}
-_LIST = {"、", ",", "，", "/", "或", "及", "和", "與"}
+_LIST = {"、", ",", "，", "/", "或", "及", "和", "與", "跟"}
 
 
 def week_of_month(day):
@@ -80,6 +80,10 @@ def parse_limited_weeks(note):
             continue
         matched = True
         tail = raw[match.end():].lstrip()
+        # Do not silently discard a second shorthand week such as
+        # "限定第一週w4"; the meaning must be confirmed by the customer.
+        if re.match(r"(?i:w\s*[1-6])\b", tail):
+            return None, "備註同時有 W 週次，請改寫成明確格式，例如「限定第1、4週」"
         if re.match(r"(?:以後|之後|以內|以前|之前|起(?!\w))", tail):
             return None, "「第幾週以後／以前」尚不支援，請改寫成明確週次，例如「限定第2～4週」"
         weeks, error = _decode(body)
