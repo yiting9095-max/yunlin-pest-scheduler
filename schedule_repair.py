@@ -3,7 +3,7 @@
 Never evicts an existing appointment unless that appointment can be rebooked
 inside its original constraints. A failed attempt restores the exact state.
 """
-from week_restrictions import week_allowed
+from week_restrictions import week_allowed, month_last_week
 
 
 def _gap(area_a, area_b, travel, area_relation):
@@ -158,6 +158,9 @@ def pending_reason(job, dates, occupied, days_off, limit, end_minutes=1020):
                and week_allowed(job, day) and day.weekday() in job["permitted"]]
     if not allowed:
         if job.get("weeks"):
+            if dates and all(month_last_week(day) < 5 for day in dates) and job["weeks"] == {5}:
+                return ("本月只有4週，沒有第5週",
+                        "若客戶要求每月月底施工，請把備註改為「限定最後一週」；不會自動移到第4週")
             return ("備註限定週次與可施工星期／施工間隔衝突",
                     "請核對備註限定週次與可施工星期；無法安排時保留待排")
         return "指定星期與施工間隔不符", "請放寬可施工星期或施工間隔"
