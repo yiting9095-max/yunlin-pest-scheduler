@@ -6,6 +6,7 @@ from week_restrictions import (
     LAST_WEEK,
     describe_weeks,
     month_last_week,
+    month_week_ranges,
     parse_limited_weeks,
     visit_week_limits,
     week_allowed,
@@ -32,6 +33,12 @@ class WeekRestrictionTests(unittest.TestCase):
         self.assertEqual(week_of_month(date(2027, 1, 17)), 3)
         self.assertEqual(week_of_month(date(2027, 1, 19)), 4)
         self.assertEqual(week_of_month(date(2027, 1, 31)), 5)
+
+    def test_visible_week_ranges(self):
+        self.assertEqual(month_week_ranges(date(2027, 1, 1)),
+                         [(1, 1, 3), (2, 4, 10), (3, 11, 17),
+                          (4, 18, 24), (5, 25, 31)])
+        self.assertEqual(month_week_ranges(date(2027, 5, 1))[-1], (6, 31, 31))
 
     def test_four_five_and_six_week_months(self):
         self.assertEqual(month_last_week(date(2027, 2, 1)), 4)
