@@ -10,6 +10,7 @@ from schedule_repair import rescue_pending, pending_reason
 from schedule_fallback import shift_unplaced_pairs
 from team_rules import required_staff
 from customer_constraints import effective_weekdays, customer_start_options
+from month_wall_calendar import build_month_wall_calendar, calendar_filename
 from cross_month import (continuous_months, month_distance, cross_month_info,
                          annual_months_from_note, explicit_roc_months)
 from songchuan_group import is_songchuan, plan_songchuan_day
@@ -1398,6 +1399,18 @@ with tab_schedule:
         metrics[2].metric("排班師傅", "A · B · C · D")
         if not pending.empty:
             st.warning(f"還有 {len(pending)} 趟待排或待確認，請展開下方待排清單。")
+        st.markdown("#### 🗓️ 整月月曆（A、B、C、D 同一張）")
+        st.caption("像紙本月曆一樣，星期日到星期六，每格顯示當天全部施工；可列印 A3 橫式或另存 PDF。")
+        month_html = build_month_wall_calendar(month, scheduled, len(pending))
+        st.download_button(
+            "📄 下載整月月曆（開啟後可列印／另存 PDF）",
+            data=month_html.encode("utf-8"),
+            file_name=calendar_filename(month),
+            mime="text/html",
+            key=f"download_wall_calendar_{month_key}",
+        )
+        with st.expander("預覽整月月曆", expanded=True):
+            st.components.v1.html(month_html, height=870, scrolling=True)
         if not scheduled.empty:
             day_options = sorted(scheduled["日期"].dropna().astype(str).unique().tolist())
             filter_day, filter_tech = st.columns([2, 1])
