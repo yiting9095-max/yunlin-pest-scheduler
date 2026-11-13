@@ -10,7 +10,7 @@ from schedule_repair import rescue_pending, pending_reason
 from team_rules import required_staff
 from cross_month import continuous_months, month_distance, cross_month_info
 from songchuan_group import is_songchuan, plan_songchuan_day
-from week_restrictions import parse_limited_weeks, week_allowed, visit_week_limits
+from week_restrictions import parse_limited_weeks, week_allowed, visit_week_limits, month_week_ranges
 
 st.set_page_config(
     page_title="耘箖環衛｜智慧排班",
@@ -843,7 +843,14 @@ with tab_customers:
                             key=form_prefix + "_notes",
                             help="週次以星期一～星期日計算，每月1日所在的週為第1週。例：2027年1月第1週是1/1～1/3、第3週是1/11～1/17。月底可寫「限定最後一週」。"
                         )
-                        st.caption("週次採星期一～星期日，每月1日所在週算第1週。例：2027年1月第1週為1/1～1/3、第3週為1/11～1/17。可寫「限定第1、3週」或「限定最後一週」（依月份可能是第4、5、6週）。每月兩次且限定兩週時，會各排一次。")
+                        st.caption(
+                            f"目前選擇 {month:%Y/%m} 的週次（星期一～星期日）："
+                            + "｜".join(
+                                f"第{week}週 {first}～{last}日"
+                                for week, first, last in month_week_ranges(month)
+                            )
+                        )
+                        st.caption("備註寫「限定第1、3週」可指定週次；若每月兩次，會在這兩週各排一次。月底客戶可寫「限定最後一週」。")
                     submitted = st.form_submit_button(
                         "儲存修改" if selected_record else "新增客戶",
                         type="primary"
