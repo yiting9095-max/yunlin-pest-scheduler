@@ -97,7 +97,11 @@ def cross_month_info(record, selected_month, cycle_months):
             planned = "起始月份未設定"
             status = "待確認起始月份"
     elif cycle:
-        if last:
+        annual_months = annual_months_from_note(details.get("特殊限制／備註", ""))
+        if annual_months:
+            planned = "每年 " + "、".join(f"{m}月" for m in sorted(annual_months))
+            status = "本月應排" if selected_month.month in annual_months else "尚未到期"
+        elif last:
             try:
                 last_day = date.fromisoformat(str(last)[:10])
                 distance = (selected_month.year - last_day.year) * 12 + selected_month.month - last_day.month
