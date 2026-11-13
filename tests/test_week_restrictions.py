@@ -4,6 +4,7 @@ from datetime import date
 
 from week_restrictions import (
     LAST_WEEK,
+    first_week_has_weekday,
     describe_weeks,
     month_last_week,
     month_week_ranges,
@@ -70,6 +71,39 @@ class WeekRestrictionTests(unittest.TestCase):
         self.assertFalse(week_matches(limits[1], date(2027, 1, 19)))
         self.assertEqual(visit_week_limits({1, 3}, 1, date(2027, 1, 1)),
                          [{1, 3}])
+
+    def test_week_one_weekend_only_shifts_first_visit(self):
+        # Aug 1, 2027 is Sunday: first week has no Monday–Friday dates.
+        month = date(2027, 8, 1)
+        self.assertFalse(first_week_has_weekday(month))
+        limits = visit_week_limits({1, 3}, 2, month)
+        self.assertEqual(limits, [{2}, {3}])
+        self.assertTrue(week_matches(limits[0], date(2027, 8, 2)))
+        self.assertFalse(week_matches(limits[0], date(2027, 8, 1)))
+        self.assertTrue(week_matches(limits[1], date(2027, 8, 9)))
+        self.assertFalse(week_matches(limits[1], date(2027, 8, 16)))
+
+        # Jan 1, 2028 is Saturday: same rule for a two-day first week.
+        self.assertFalse(first_week_has_weekday(date(2028, 1, 1)))
+        self.assertEqual(visit_week_limits({1, 3}, 2, date(2028, 1, 1)),
+                         [{2}, {3}])
+
+    def test_week_one_with_weekday_does_not_shift(self):
+        # Jan 1, 2027 is Friday, so week 1 has a weekday.
+        month = date(2027, 1, 1)
+        self.assertTrue(first_week_has_weekday(month))
+        self.assertEqual(visit_week_limits({1, 3}, 2, month), [{1}, {3}])
+        # Even if the one weekday is fully booked or the tech is on leave,
+        # this calendar-only rule does not grant a week-2 exception.
+        self.assertFalse(week_matches({1}, date(2027, 1, 5)))
+
+    def test_week_one_fallback_does_not_change_other_patterns(self):
+        month = date(2027, 8, 1)
+        self.assertEqual(visit_week_limits({1, 2}, 2, month), [{1}, {2}])
+        self.assertEqual(visit_week_limits({1, 3}, 1, month), [{1, 3}])
+        self.assertEqual(visit_week_limits({1, 3}, 3, month),
+                         [{1, 3}, {1, 3}, {1, 3}])
+        self.assertEqual(visit_week_limits(None, 2, month), [None, None])
 
     def test_fixed_week_never_shifts_to_last_week(self):
         self.assertTrue(week_matches({4}, date(2027, 3, 28)))
