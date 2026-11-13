@@ -1,18 +1,19 @@
 """Parse explicit week-of-month limits from customer notes.
 
-Week 1 is days 1–7, week 2 days 8–14, week 3 days 15–21,
-week 4 days 22–28, and week 5 days 29–end. This is intentionally
-date-block based rather than ISO Monday–Sunday weeks.
+Weeks run Monday through Sunday. Week 1 starts on the first day of
+the month and ends on the first Sunday; the final week ends on the last
+day of the month. A month can have 4, 5, or 6 calendar weeks.
 
 Only explicit restriction phrases or a note consisting solely of week
-numbers count. '限定最後一週' adapts to the current month's length. Casual mentions of past visits do not constrain scheduling.
+numbers count. '限定最後一週' adapts to the current month's calendar.
+Casual mentions of past visits do not constrain scheduling.
 """
 import calendar
 import re
 import unicodedata
 
-_CHINESE = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5}
-_NUMBER = r"(?:\d+|[一二三四五])"
+_CHINESE = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6}
+_NUMBER = r"(?:\d+|[一二三四五六])"
 _ITEM = rf"(?:第\s*)?{_NUMBER}\s*週?"
 _SEPARATOR = r"(?:[、,，/]|或|及|和|與|~|～|-|至|到)"
 _BODY = rf"{_ITEM}(?:\s*{_SEPARATOR}\s*{_ITEM})*"
@@ -23,15 +24,16 @@ _LIMIT = re.compile(
 _STANDALONE = re.compile(rf"\s*(?:每月)?\s*{_BODY}\s*")
 _LAST_WEEK = re.compile(r"(?:限定|僅限|只限|只能|限制|指定|限)\s*(?:每月)?\s*最後(?:一|1)週")
 _LAST_WEEK_ONLY = re.compile(r"\s*(?:每月)?\s*最後(?:一|1)週\s*")
-LAST_WEEK = 0  # Dynamic sentinel: 4th week in 28-day months, 5th otherwise.
+LAST_WEEK = 0  # Dynamic sentinel: last Monday–Sunday calendar week, 4th/5th/6th.
 _TOKEN = re.compile(rf"(?:第\s*)?(?P<num>{_NUMBER})\s*週?")
 _RANGE = {"~", "～", "-", "至", "到"}
 _LIST = {"、", ",", "，", "/", "或", "及", "和", "與"}
 
 
 def week_of_month(day):
-    """Return 1–5, grouping days 1–7, 8–14, 15–21, 22–28, 29–end."""
-    return (day.day - 1) // 7 + 1
+    """Return 1–6 with Monday–Sunday weeks, week 1 containing month day 1."""
+    first_weekday = calendar.monthrange(day.year, day.month)[0]  # Monday=0
+    return (first_weekday + day.day - 1) // 7 + 1
 
 
 def _decode(body):
@@ -43,8 +45,8 @@ def _decode(body):
     for index, match in enumerate(matches):
         raw = match.group("num")
         number = int(raw) if raw.isdigit() else _CHINESE.get(raw, 0)
-        if number not in range(1, 6):
-            return None, "限定週次只能填第1至第5週"
+        if number not in range(1, 7):
+            return None, "限定週次只能填第1至第6週"
         if index:
             separator = body[matches[index - 1].end():match.start()].strip()
             if separator in _RANGE:
@@ -102,9 +104,27 @@ def parse_limited_weeks(note):
 
 
 def month_last_week(day):
-    """Last 1–7/8–14/etc block that actually exists in this month."""
-    last_day = calendar.monthrange(day.year, day.month)[1]
-    return (last_day - 1) // 7 + 1
+    """Number of Monday–Sunday calendar weeks touched by this month."""
+    first_weekday, last_day = calendar.monthrange(day.year, day.month)
+    return (first_weekday + last_day - 1) // 7 + 1
+
+
+def visit_week_limits(weeks, count, month):
+    """Assign one visit to each specified week when visits == unique weeks.
+
+    E.g. monthly twice with 限定第1、3週 yields [{1}, {3}], not
+    two visits that can both fall in the same week. A single visit may
+    use any listed week. Other frequencies retain all allowed weeks.
+    """
+    if not weeks:
+        return [None for _ in range(count)]
+    resolved = {
+        month_last_week(month) if week == LAST_WEEK else week
+        for week in weeks
+    }
+    if count > 1 and len(resolved) == count:
+        return [{week} for week in sorted(resolved)]
+    return [set(weeks) for _ in range(count)]
 
 
 def week_matches(weeks, day):
