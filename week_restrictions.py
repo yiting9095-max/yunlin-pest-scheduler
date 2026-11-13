@@ -19,9 +19,11 @@ _SEPARATOR = r"(?:[、,，/]|或|及|和|與|跟|~|～|-|至|到)"
 _BODY = rf"{_ITEM}(?:\s*{_SEPARATOR}\s*{_ITEM})*"
 _LIMIT = re.compile(
     rf"(?P<prefix>限定週次|限定週數|限制週次|限週次|限定|僅限|只限|只能|限制|指定|限)"
-    rf"\s*(?:每月)?\s*[:：]?\s*(?P<body>{_BODY})"
+    rf"\s*(?:安排|排在|排於)?\s*(?:每月)?\s*[:：]?\s*(?P<body>{_BODY})"
 )
 _STANDALONE = re.compile(rf"\s*(?:每月)?\s*{_BODY}\s*")
+_MONTHLY = re.compile(rf"(?:每個?月)\s*(?P<body>{_BODY})")
+
 _LAST_WEEK = re.compile(r"(?:限定|僅限|只限|只能|限制|指定|限)\s*(?:每月)?\s*最後(?:一|1)週")
 _LAST_WEEK_ONLY = re.compile(r"\s*(?:每月)?\s*最後(?:一|1)週\s*")
 LAST_WEEK = 0  # Dynamic sentinel: last Monday–Sunday calendar week, 4th/5th/6th.
@@ -92,6 +94,26 @@ def parse_limited_weeks(note):
         found.update(weeks)
     if _LAST_WEEK.search(raw) or _LAST_WEEK_ONLY.fullmatch(raw.strip()):
         found.add(LAST_WEEK)
+        matched = True
+    # A separate line or comma-delimited clause consisting only of a week
+    # list is an explicit instruction, even if the rest of the note describes
+    # closures or service details. Do not treat historical W2/W4 mentions
+    # ("之前固定W4") as calendar-week limits.
+    for line in re.split(r"[\\n;；]", raw):
+        for clause in re.split(r"(?<![\\d])[，,](?![\\d])", line):
+            part = clause.strip()
+            if "週" in part and _STANDALONE.fullmatch(part):
+                weeks, error = _decode(part.removeprefix("每月").strip())
+                if error:
+                    return None, error
+                found.update(weeks)
+                matched = True
+    # "每個月第四週禮拜二施工" also specifies a recurring calendar week.
+    for month_match in _MONTHLY.finditer(raw):
+        weeks, error = _decode(month_match.group("body"))
+        if error:
+            return None, error
+        found.update(weeks)
         matched = True
     if matched:
         return found, None
