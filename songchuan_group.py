@@ -51,7 +51,9 @@ def plan_songchuan_day(jobs, dates, days_off, end_minutes=1020, max_jobs=10):
             continue
         available = [tech for tech in "ABCD"
                      if day.isoformat() not in days_off.get(tech, set())]
-        for pair in combinations(available, 2):
+        # Prefer the established A+C campus crew when both are available.
+        for pair in sorted(combinations(available, 2),
+                           key=lambda members: (members != ("A", "C"), members)):
             if any(len(job["techs"]) == 1 and job["techs"][0] not in pair
                    for job in ordered):
                 continue
