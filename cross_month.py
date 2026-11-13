@@ -110,8 +110,12 @@ def cross_month_info(record, selected_month, cycle_months):
             planned = "起始月份未設定"
             status = "待確認起始月份"
     elif cycle:
+        roc_months = explicit_roc_months(details.get("可施工星期", ""), selected_month.year)
         annual_months = annual_months_from_note(details.get("特殊限制／備註", ""))
-        if annual_months:
+        if roc_months is not None:
+            planned = "民國月份名單：" + "、".join(f"{m}月" for m in sorted(roc_months))
+            status = "本月應排" if selected_month.month in roc_months else "尚未到期"
+        elif annual_months:
             planned = "每年 " + "、".join(f"{m}月" for m in sorted(annual_months))
             status = "本月應排" if selected_month.month in annual_months else "尚未到期"
         elif last:
