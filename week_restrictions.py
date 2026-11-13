@@ -133,8 +133,8 @@ def visit_week_limits(weeks, count, month):
 
     For exactly two visits limited to weeks 1 and 3, shift BOTH visits
     one calendar week later (weeks 2 and 4) if week 1 has no Mon–Fri date.
-    A capacity clash, leave, or unavailable customer time in an otherwise
-    valid week 1 does not authorize moving weeks.
+    When week 1 contains a weekday, start with weeks 1 and 3. The caller
+    may try shifted_visit_week_limits() if the original pair cannot fit.
     """
     if not weeks:
         return [None for _ in range(count)]
@@ -147,6 +147,21 @@ def visit_week_limits(weeks, count, month):
     if count > 1 and len(resolved) == count:
         return [{week} for week in sorted(resolved)]
     return [set(weeks) for _ in range(count)]
+
+
+def shifted_visit_week_limits(weeks, count, month):
+    """Return the optional paired fallback for monthly week-1/week-3 visits.
+
+    The normal plan is weeks 1 and 3. If it cannot be completed because of
+    leave, customer weekday/time restrictions, capacity or conflicts, BOTH
+    visits may instead use weeks 2 and 4. Never mix the two plans.
+
+    When week 1 has no weekdays, visit_week_limits() already chooses 2/4,
+    so there is no second fallback to attempt.
+    """
+    if count == 2 and weeks == {1, 3} and first_week_has_weekday(month):
+        return [{2}, {4}]
+    return None
 
 
 def week_matches(weeks, day):
