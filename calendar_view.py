@@ -36,7 +36,13 @@ def validate_schedule(df, days_off, travel, limit, end_minutes=1020, week_limits
         except (ValueError, TypeError):
             issues.append(f"第 {i+1} 列：日期格式錯誤")
             continue
-        allowed_weeks = (week_limits or {}).get(str(r.get("店家", "")).strip())
+        shop_name = str(r.get("店家", "")).strip()
+        try:
+            visit_num = int(float(r.get("第幾次", 1)))
+        except (ValueError, TypeError):
+            visit_num = 1
+        limits = week_limits or {}
+        allowed_weeks = limits.get((shop_name, visit_num), limits.get(shop_name))
         if allowed_weeks and not week_matches(allowed_weeks, day):
             weeks_text = describe_weeks(allowed_weeks)
             issues.append(f"第 {i+1} 列：{r.get('店家', '')} 備註限定 {weeks_text}，不可排在 {day:%m/%d}")
