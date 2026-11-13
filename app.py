@@ -10,7 +10,8 @@ from schedule_repair import rescue_pending, pending_reason
 from schedule_fallback import shift_unplaced_pairs
 from team_rules import required_staff
 from customer_constraints import effective_weekdays, customer_start_options
-from cross_month import continuous_months, month_distance, cross_month_info, annual_months_from_note
+from cross_month import (continuous_months, month_distance, cross_month_info,
+                         annual_months_from_note, explicit_roc_months)
 from songchuan_group import is_songchuan, plan_songchuan_day
 from week_restrictions import (parse_limited_weeks, week_allowed, visit_week_limits,
                                shifted_visit_week_limits, month_week_ranges)
@@ -735,6 +736,11 @@ for record in saved_customers:
     cycle = cycle_months(details.get("施工頻率", ""))
     if not cycle:
         unrecognized_customers.append(details)
+        continue
+    roc_months = explicit_roc_months(details.get("可施工星期", ""), month.year)
+    if roc_months is not None:
+        if month.month in roc_months:
+            due.append(details)
         continue
     annual_months = annual_months_from_note(details.get("特殊限制／備註", ""))
     if annual_months is not None:
