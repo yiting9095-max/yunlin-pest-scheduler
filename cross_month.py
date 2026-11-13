@@ -36,6 +36,22 @@ def add_months(year, month, delta):
     return f"{index // 12:04d}-{index % 12 + 1:02d}"
 
 
+def annual_months_from_note(note):
+    """Explicit recurring calendar months, e.g. 每年2月4月6月8月10月12月.
+
+    Unlike historical ROC lists, this is a clear annual scheduling rule.
+    Return None when the note does not explicitly specify recurring months.
+    """
+    raw = re.sub(r"\\s+", "", str(note or ""))
+    match = re.search(r"每年((?:\\d{1,2}月[、,，]*){2,})", raw)
+    if not match:
+        return None
+    months = [int(value) for value in re.findall(r"(\\d{1,2})月", match.group(1))]
+    if not months or any(not 1 <= value <= 12 for value in months):
+        return None
+    return set(months)
+
+
 def planned_months_from_note(note):
     """Parse *only* standalone ROC month lists such as 115/9.12.116/3.6."""
     raw = re.sub(r"\s+", "", str(note or ""))
