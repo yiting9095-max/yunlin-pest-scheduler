@@ -12,6 +12,8 @@ def _gap(area_a, area_b, travel, area_relation):
 
 
 def _starts(job, end_minutes=1020):
+    if job.get("start_options") is not None:
+        return job["start_options"]
     duration = job["duration"]
     start = job.get("open_from", 480)
     stop = min(end_minutes, job.get("open_until", end_minutes))
