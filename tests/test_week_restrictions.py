@@ -10,6 +10,7 @@ from week_restrictions import (
     month_week_ranges,
     parse_limited_weeks,
     visit_week_limits,
+    shifted_visit_week_limits,
     week_allowed,
     week_matches,
     week_of_month,
@@ -104,9 +105,17 @@ class WeekRestrictionTests(unittest.TestCase):
         month = date(2027, 1, 1)
         self.assertTrue(first_week_has_weekday(month))
         self.assertEqual(visit_week_limits({1, 3}, 2, month), [{1}, {3}])
-        # Even if the one weekday is fully booked or the tech is on leave,
-        # this calendar-only rule does not grant a week-2 exception.
+        # The primary plan stays 1/3. The caller may try 2/4 as a
+        # complete pair only if it cannot fit the primary plan.
+        self.assertEqual(shifted_visit_week_limits({1, 3}, 2, month),
+                         [{2}, {4}])
         self.assertFalse(week_matches({1}, date(2027, 1, 5)))
+
+    def test_shifted_pair_only_for_week_one_three_pattern(self):
+        self.assertIsNone(shifted_visit_week_limits({1, 3}, 2, date(2027, 8, 1)))
+        self.assertIsNone(shifted_visit_week_limits({1, 2}, 2, date(2027, 1, 1)))
+        self.assertIsNone(shifted_visit_week_limits({1, 3}, 1, date(2027, 1, 1)))
+        self.assertIsNone(shifted_visit_week_limits(None, 2, date(2027, 1, 1)))
 
     def test_week_one_fallback_does_not_change_other_patterns(self):
         month = date(2027, 8, 1)
