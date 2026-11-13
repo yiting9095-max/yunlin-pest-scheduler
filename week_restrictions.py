@@ -99,8 +99,8 @@ def parse_limited_weeks(note):
     # list is an explicit instruction, even if the rest of the note describes
     # closures or service details. Do not treat historical W2/W4 mentions
     # ("之前固定W4") as calendar-week limits.
-    for line in re.split(r"[\\n;；]", raw):
-        for clause in re.split(r"(?<![\\d])[，,](?![\\d])", line):
+    for line in re.split(r"[\n;；]", raw):
+        for clause in re.split(r"(?<![\d])[，,](?![\d])", line):
             part = clause.strip()
             if "週" in part and _STANDALONE.fullmatch(part):
                 weeks, error = _decode(part.removeprefix("每月").strip())
