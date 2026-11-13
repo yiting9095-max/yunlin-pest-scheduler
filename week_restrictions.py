@@ -119,12 +119,22 @@ def month_week_ranges(month):
     ]
 
 
-def visit_week_limits(weeks, count, month):
-    """Assign one visit to each specified week when visits == unique weeks.
+def first_week_has_weekday(month):
+    """Whether the first calendar week contains at least one Mon–Fri date.
 
-    E.g. monthly twice with 限定第1、3週 yields [{1}, {3}], not
-    two visits that can both fall in the same week. A single visit may
-    use any listed week. Other frequencies retain all allowed weeks.
+    The first week begins on month day 1 and ends on its first Sunday.
+    A Saturday or Sunday start means that week has no schedulable weekday.
+    """
+    return calendar.monthrange(month.year, month.month)[0] < 5
+
+
+def visit_week_limits(weeks, count, month):
+    """Assign monthly visits to designated Monday–Sunday calendar weeks.
+
+    For exactly two visits limited to weeks 1 and 3, move ONLY the first
+    visit to week 2 when week 1 has no Monday–Friday date at all.
+    Week 3 stays fixed. A capacity clash, leave, or unavailable customer
+    time in an otherwise valid week 1 does not authorize moving weeks.
     """
     if not weeks:
         return [None for _ in range(count)]
@@ -132,6 +142,8 @@ def visit_week_limits(weeks, count, month):
         month_last_week(month) if week == LAST_WEEK else week
         for week in weeks
     }
+    if count == 2 and resolved == {1, 3} and not first_week_has_weekday(month):
+        return [{2}, {3}]
     if count > 1 and len(resolved) == count:
         return [{week} for week in sorted(resolved)]
     return [set(weeks) for _ in range(count)]
