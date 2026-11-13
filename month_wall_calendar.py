@@ -92,12 +92,16 @@ body { margin: 0; color: #1c2735; background: #f1f3f7;
 .day-number { font-size: 15px; font-weight: 800; margin-bottom: 2px; }
 .day.weekend .day-number { color: #bc3440; }
 .count { font-size: 8px; color: #6c7684; font-weight: 400; margin-left: 4px; }
-.job { font-size: 8px; line-height: 1.22; padding: 2px 3px; margin: 1px 0;
+.job { font-size: 6.6px; line-height: 1.1; padding: 1px 2px; margin: 0;
        border-left: 3px solid var(--tech-border); background: var(--tech-bg);
        border-radius: 2px; break-inside: avoid; overflow-wrap: anywhere; }
 .job .when { font-weight: 800; white-space: nowrap; }
 .job .name { font-weight: 600; }
-.job .crew { color: #475569; font-size: 7px; }
+.job .crew { color: #475569; font-size: 6px; }
+.day.dense .job { font-size: 6px; line-height: 1.02; padding: 0 1px; }
+.day.dense .job .crew { font-size: 5.5px; }
+.day.very-dense .job { font-size: 5.4px; line-height: 1; padding: 0 1px; }
+.day.very-dense .job .crew { font-size: 5px; }
 .more { font-size: 8px; font-weight: 800; color: #a23336; padding: 2px; }
 .footer { display: flex; justify-content: space-between; font-size: 9px;
           color: #6b7280; padding-top: 5px; }
@@ -148,7 +152,8 @@ body { margin: 0; color: #1c2735; background: #f1f3f7;
             )
         count = f'<span class="count">{len(jobs)} 趟</span>' if jobs else ""
         days.append(
-            f'<div class="day{" weekend" if is_weekend else ""}">'
+            f'<div class="day{" weekend" if is_weekend else ""}'
+            f'{" very-dense" if len(jobs) >= 23 else " dense" if len(jobs) >= 15 else ""}">'
             f'<div class="day-number">{day_number}{count}</div>'
             + "".join(jobs_html) + '</div>'
         )
