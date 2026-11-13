@@ -35,6 +35,17 @@ class WeekRestrictionTests(unittest.TestCase):
         self.assertIsNone(weeks)
         self.assertIn("W", error)
 
+    def test_explicit_week_clause_in_customer_notes(self):
+        self.assertEqual(parse_limited_weeks("固定禮拜一公休不安排\\n第1、3週"),
+                         ({1, 3}, None))
+        self.assertEqual(parse_limited_weeks("星期二日公休，第1、2週"),
+                         ({1, 2}, None))
+        self.assertEqual(parse_limited_weeks("每個月第四週禮拜2、3、4、5的11:30"),
+                         ({4}, None))
+        self.assertEqual(parse_limited_weeks("只能安排第一週跟第三週早上9:00或9:30"),
+                         ({1, 3}, None))
+        self.assertEqual(parse_limited_weeks("之前都固定W4"), (None, None))
+
     def test_january_2027_monday_sunday_week_numbers(self):
         # Jan 1 is Friday; Jan 4 is the second week's Monday.
         self.assertEqual(week_of_month(date(2027, 1, 1)), 1)
