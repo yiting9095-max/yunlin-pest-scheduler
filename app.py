@@ -9,7 +9,7 @@ from schedule_store import configured, load_month, save_month, list_months, load
 from schedule_repair import rescue_pending, pending_reason
 from schedule_fallback import shift_unplaced_pairs
 from team_rules import required_staff
-from cross_month import continuous_months, month_distance, cross_month_info
+from cross_month import continuous_months, month_distance, cross_month_info, annual_months_from_note
 from songchuan_group import is_songchuan, plan_songchuan_day
 from week_restrictions import (parse_limited_weeks, week_allowed, visit_week_limits,
                                shifted_visit_week_limits, month_week_ranges)
@@ -714,6 +714,11 @@ for record in saved_customers:
     cycle = cycle_months(details.get("施工頻率", ""))
     if not cycle:
         unrecognized_customers.append(details)
+        continue
+    annual_months = annual_months_from_note(details.get("特殊限制／備註", ""))
+    if annual_months is not None:
+        if month.month in annual_months:
+            due.append(details)
         continue
     last = parse_date(record.get("last_completed"))
     if last is None:
