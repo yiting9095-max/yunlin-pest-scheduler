@@ -13,7 +13,14 @@ def effective_weekdays(value, note=""):
     mapping = {"一": 0, "二": 1, "三": 2, "四": 3, "五": 4}
     found = {index for word, index in mapping.items()
              if "週" + word in raw or "星期" + word in raw}
-    allowed = found if found else set(range(5))
+    if found:
+        allowed = found
+    elif any(word in raw for word in ("週六", "週日", "星期六", "星期日", "星期天")):
+        allowed = set()  # Weekend-only customer cannot be moved to a weekday.
+    elif re.search(r"\b\d{2,3}/\d{1,2}\b", raw):
+        allowed = set()  # ROC month list is not a weekday instruction.
+    else:
+        allowed = set(range(5))
     notes = unicodedata.normalize("NFKC", str(note or "")).replace("周", "週")
     closed = set()
     for line in notes.splitlines():
