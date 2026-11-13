@@ -131,10 +131,10 @@ def first_week_has_weekday(month):
 def visit_week_limits(weeks, count, month):
     """Assign monthly visits to designated Monday–Sunday calendar weeks.
 
-    For exactly two visits limited to weeks 1 and 3, move ONLY the first
-    visit to week 2 when week 1 has no Monday–Friday date at all.
-    Week 3 stays fixed. A capacity clash, leave, or unavailable customer
-    time in an otherwise valid week 1 does not authorize moving weeks.
+    For exactly two visits limited to weeks 1 and 3, shift BOTH visits
+    one calendar week later (weeks 2 and 4) if week 1 has no Mon–Fri date.
+    A capacity clash, leave, or unavailable customer time in an otherwise
+    valid week 1 does not authorize moving weeks.
     """
     if not weeks:
         return [None for _ in range(count)]
@@ -143,7 +143,7 @@ def visit_week_limits(weeks, count, month):
         for week in weeks
     }
     if count == 2 and resolved == {1, 3} and not first_week_has_weekday(month):
-        return [{2}, {3}]
+        return [{2}, {4}]
     if count > 1 and len(resolved) == count:
         return [{week} for week in sorted(resolved)]
     return [set(weeks) for _ in range(count)]
