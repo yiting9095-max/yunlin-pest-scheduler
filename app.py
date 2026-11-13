@@ -7,6 +7,7 @@ import streamlit as st
 from calendar_view import show_calendar
 from schedule_store import configured, load_month, save_month, list_months, load_customers, upsert_customers
 from schedule_repair import rescue_pending, pending_reason
+from schedule_fallback import shift_unplaced_pairs
 from team_rules import required_staff
 from cross_month import continuous_months, month_distance, cross_month_info
 from songchuan_group import is_songchuan, plan_songchuan_day
@@ -515,7 +516,7 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
 
     # 17:00 前優先；雙人案件必須讓兩位師傅在同一時段都有空檔。
     # 每一趟施工只存一筆紀錄，協作師傅也會占用相同時間與每日案數。
-    for job in jobs:
+    def place_job(job):
         candidates = []
         if job["min_staff"] == 2:
             if len(job["techs"]) == 1:
@@ -592,8 +593,7 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
                     )
                     candidates.append((score, d, team, begin, finish))
         if not candidates:
-            unplaced.append(job)
-            continue
+            return False
         _, d, team, begin, finish = min(candidates, key=lambda item: item[0])
         record = {
             "日期": d.isoformat(), "師傅": team[0],
@@ -608,6 +608,11 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
                 "job": job, "schedule_row": record
             })
         scheduled.append(record)
+        return True
+
+    for job in jobs:
+        if not place_job(job):
+            unplaced.append(job)
     if unplaced:
         remaining = rescue_pending(unplaced, occupied, scheduled, dates, days_off,
                                    travel, limit, area_relation, lunch_possible,
@@ -615,6 +620,16 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
         rescued_count = len(unplaced) - len(remaining)
         if rescued_count:
             st.success(f"自動補排成功 {rescued_count} 趟：已調整其他案件日期或時段，且保留既有施工限制。")
+        # If a 1/3-week pair remains incomplete after rescue, retry the
+        # whole pair in weeks 2/4. The helper rolls back both visits unless
+        # both replacements fit every normal scheduling restriction.
+        remaining, shifted_names = shift_unplaced_pairs(
+            jobs, remaining, occupied, scheduled, place_job, start)
+        if shifted_names:
+            st.info(f"已將 {len(shifted_names)} 家每月兩次客戶整組順延："
+                    + "、".join(shifted_names[:12])
+                    + ("等" if len(shifted_names) > 12 else "")
+                    + "（第1、3週 → 第2、4週）。")
         for job in remaining:
             reason, suggestion = pending_reason(job, dates, occupied, days_off, limit, end_minutes)
             pending.append({"店家": job["name"], "第幾次": job["visit"],
