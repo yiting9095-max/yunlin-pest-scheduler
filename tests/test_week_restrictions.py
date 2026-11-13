@@ -36,7 +36,7 @@ class WeekRestrictionTests(unittest.TestCase):
         self.assertIn("W", error)
 
     def test_explicit_week_clause_in_customer_notes(self):
-        self.assertEqual(parse_limited_weeks("固定禮拜一公休不安排\\n第1、3週"),
+        self.assertEqual(parse_limited_weeks("固定禮拜一公休不安排\n第1、3週"),
                          ({1, 3}, None))
         self.assertEqual(parse_limited_weeks("星期二日公休，第1、2週"),
                          ({1, 2}, None))
