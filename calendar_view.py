@@ -3,7 +3,7 @@ from datetime import date, timedelta, datetime
 import pandas as pd
 import streamlit as st
 from team_rules import required_staff, team_members
-from week_restrictions import week_matches, describe_weeks
+from week_restrictions import week_matches, describe_weeks, week_of_month
 
 FIELDS = ["日期", "師傅", "協作師傅", "開始", "結束", "區域", "店家", "第幾次"]
 
@@ -16,7 +16,8 @@ def _minutes(value):
     except (ValueError, TypeError):
         return None
 
-def validate_schedule(df, days_off, travel, limit, end_minutes=1020, week_limits=None):
+def validate_schedule(df, days_off, travel, limit, end_minutes=1020,
+                      week_limits=None, paired_week_limits=None):
     """Validate every technician occupied by a visit, including its assistant."""
     issues = []
     if df.empty:
@@ -29,6 +30,23 @@ def validate_schedule(df, days_off, travel, limit, end_minutes=1020, week_limits
             crews = [frozenset(team_members(row)) for _, row in songchuan.iterrows()]
             if any(len(crew) != 2 for crew in crews) or len(set(crews)) != 1:
                 issues.append("松川精密整月只能由同一組兩位師傅施工，不可分成兩組四人")
+    # A fallback is a *paired* move: week 1/3 or week 2/4.
+    # A mixed schedule such as week 1/4 must not be saved as valid.
+    if paired_week_limits and "店家" in df.columns:
+        names = df["店家"].fillna("").astype(str).str.strip()
+        for shop_name, plans in paired_week_limits.items():
+            visits = {}
+            for _, row in df[names == shop_name].iterrows():
+                try:
+                    visit = int(float(row.get("第幾次", 1)))
+                    if visit in (1, 2):
+                        visits[visit] = week_of_month(
+                            date.fromisoformat(str(row["日期"])[:10]))
+                except (ValueError, TypeError):
+                    continue
+            if 1 in visits and 2 in visits and (visits[1], visits[2]) not in plans:
+                issues.append(
+                    f"{shop_name} 每月兩次只能整組排第1、3週或第2、4週，不能只順延其中一趟")
     expanded = []
     for i, r in df.iterrows():
         try:
@@ -86,7 +104,8 @@ def validate_schedule(df, days_off, travel, limit, end_minutes=1020, week_limits
                 issues.append(f"{day} {tech}：{prev[2]} → {nxt[2]} 時段重疊或交通緩衝不足")
     return issues
 
-def show_calendar(df, days_off, travel, limit, end_minutes=1020, week_limits=None):
+def show_calendar(df, days_off, travel, limit, end_minutes=1020,
+                  week_limits=None, paired_week_limits=None):
     st.subheader("每週排班行事曆")
     if df.empty:
         st.info("目前沒有已排工作")
@@ -130,7 +149,8 @@ def show_calendar(df, days_off, travel, limit, end_minutes=1020, week_limits=Non
         editable["協作師傅"] = ""
     editable["協作師傅"] = editable["協作師傅"].fillna("")
     edited = st.data_editor(editable[FIELDS].copy(), num_rows="fixed", use_container_width=True, hide_index=True, key="calendar_editor")
-    issues = validate_schedule(edited, days_off, travel, limit, end_minutes, week_limits)
+    issues = validate_schedule(edited, days_off, travel, limit, end_minutes,
+                               week_limits, paired_week_limits)
     if issues:
         st.error(f"發現 {len(issues)} 項排班衝突，請先修正")
         for item in issues[:50]:
