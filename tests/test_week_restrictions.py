@@ -72,21 +72,32 @@ class WeekRestrictionTests(unittest.TestCase):
         self.assertEqual(visit_week_limits({1, 3}, 1, date(2027, 1, 1)),
                          [{1, 3}])
 
-    def test_week_one_weekend_only_shifts_first_visit(self):
+    def test_week_one_weekend_only_shifts_both_visits(self):
         # Aug 1, 2027 is Sunday: first week has no Monday–Friday dates.
         month = date(2027, 8, 1)
         self.assertFalse(first_week_has_weekday(month))
         limits = visit_week_limits({1, 3}, 2, month)
-        self.assertEqual(limits, [{2}, {3}])
+        self.assertEqual(limits, [{2}, {4}])
         self.assertTrue(week_matches(limits[0], date(2027, 8, 2)))
         self.assertFalse(week_matches(limits[0], date(2027, 8, 1)))
-        self.assertTrue(week_matches(limits[1], date(2027, 8, 9)))
-        self.assertFalse(week_matches(limits[1], date(2027, 8, 16)))
+        self.assertTrue(week_matches(limits[1], date(2027, 8, 16)))
+        self.assertFalse(week_matches(limits[1], date(2027, 8, 9)))
+        self.assertFalse(week_matches(limits[1], date(2027, 8, 23)))
 
         # Jan 1, 2028 is Saturday: same rule for a two-day first week.
         self.assertFalse(first_week_has_weekday(date(2028, 1, 1)))
         self.assertEqual(visit_week_limits({1, 3}, 2, date(2028, 1, 1)),
-                         [{2}, {3}])
+                         [{2}, {4}])
+
+    def test_week_one_saturday_start_moves_to_second_and_fourth(self):
+        # Jan 1, 2028 is Saturday. Week 2 is Jan 3–9,
+        # and week 4 is Jan 17–23.
+        month = date(2028, 1, 1)
+        limits = visit_week_limits({1, 3}, 2, month)
+        self.assertEqual(limits, [{2}, {4}])
+        self.assertTrue(week_matches(limits[0], date(2028, 1, 3)))
+        self.assertTrue(week_matches(limits[1], date(2028, 1, 17)))
+        self.assertFalse(week_matches(limits[1], date(2028, 1, 10)))
 
     def test_week_one_with_weekday_does_not_shift(self):
         # Jan 1, 2027 is Friday, so week 1 has a weekday.
