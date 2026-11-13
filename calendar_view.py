@@ -3,7 +3,7 @@ from datetime import date, timedelta, datetime
 import pandas as pd
 import streamlit as st
 from team_rules import required_staff, team_members
-from week_restrictions import week_of_month
+from week_restrictions import week_matches, describe_weeks
 
 FIELDS = ["日期", "師傅", "協作師傅", "開始", "結束", "區域", "店家", "第幾次"]
 
@@ -37,8 +37,8 @@ def validate_schedule(df, days_off, travel, limit, end_minutes=1020, week_limits
             issues.append(f"第 {i+1} 列：日期格式錯誤")
             continue
         allowed_weeks = (week_limits or {}).get(str(r.get("店家", "")).strip())
-        if allowed_weeks and week_of_month(day) not in allowed_weeks:
-            weeks_text = "、".join(f"第{n}週" for n in sorted(allowed_weeks))
+        if allowed_weeks and not week_matches(allowed_weeks, day):
+            weeks_text = describe_weeks(allowed_weeks)
             issues.append(f"第 {i+1} 列：{r.get('店家', '')} 備註限定 {weeks_text}，不可排在 {day:%m/%d}")
         members = team_members(r)
         raw_assistant = str(r.get("協作師傅", "") or "").strip().upper()
