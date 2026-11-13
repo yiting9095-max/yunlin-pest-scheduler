@@ -158,9 +158,12 @@ def pending_reason(job, dates, occupied, days_off, limit, end_minutes=1020):
                and week_allowed(job, day) and day.weekday() in job["permitted"]]
     if not allowed:
         if job.get("weeks"):
-            if dates and all(month_last_week(day) < 5 for day in dates) and job["weeks"] == {5}:
-                return ("本月只有4週，沒有第5週",
-                        "若客戶要求每月月底施工，請把備註改為「限定最後一週」；不會自動移到第4週")
+            if dates and len(job["weeks"]) == 1:
+                required_week = next(iter(job["weeks"]))
+                available_weeks = month_last_week(dates[0])
+                if required_week > available_weeks:
+                    return (f"本月只有{available_weeks}週，沒有第{required_week}週",
+                            "若客戶要求每月月底施工，請把備註改為「限定最後一週」；不會自動移到其他週")
             return ("備註限定週次與可施工星期／施工間隔衝突",
                     "請核對備註限定週次與可施工星期；無法安排時保留待排")
         return "指定星期與施工間隔不符", "請放寬可施工星期或施工間隔"
