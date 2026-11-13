@@ -25,12 +25,12 @@ class MonthWallCalendarTests(unittest.TestCase):
         self.assertIn("待排／待確認 3 項", html)
         self.assertIn("@page { size: A3 landscape", html)
         self.assertEqual(html.count('class="week-head'), 7)
-        self.assertEqual(html.count('class="day'), 35)
+        self.assertEqual(html.count('class="day-number"') + html.count('class="day outside"'), 35)
 
     def test_month_with_six_calendar_rows(self):
         html = build_month_wall_calendar("2027-08", pd.DataFrame())
         self.assertIn("--week-rows:5", html)
-        self.assertEqual(html.count('class="day'), 35)
+        self.assertEqual(html.count('class="day-number"') + html.count('class="day outside"'), 35)
         self.assertEqual(calendar_filename("2027-08"),
                          "耘箖環衛_2027-08_整月排班月曆.html")
 
