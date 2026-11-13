@@ -5,8 +5,9 @@ week 4 days 22–28, and week 5 days 29–end. This is intentionally
 date-block based rather than ISO Monday–Sunday weeks.
 
 Only explicit restriction phrases or a note consisting solely of week
-numbers count. Casual mentions of past visits do not constrain scheduling.
+numbers count. '限定最後一週' adapts to the current month's length. Casual mentions of past visits do not constrain scheduling.
 """
+import calendar
 import re
 import unicodedata
 
@@ -20,6 +21,9 @@ _LIMIT = re.compile(
     rf"\s*(?:每月)?\s*[:：]?\s*(?P<body>{_BODY})"
 )
 _STANDALONE = re.compile(rf"\s*(?:每月)?\s*{_BODY}\s*")
+_LAST_WEEK = re.compile(r"(?:限定|僅限|只限|只能|限制|指定|限)\s*(?:每月)?\s*最後(?:一|1)週")
+_LAST_WEEK_ONLY = re.compile(r"\s*(?:每月)?\s*最後(?:一|1)週\s*")
+LAST_WEEK = 0  # Dynamic sentinel: 4th week in 28-day months, 5th otherwise.
 _TOKEN = re.compile(rf"(?:第\s*)?(?P<num>{_NUMBER})\s*週?")
 _RANGE = {"~", "～", "-", "至", "到"}
 _LIST = {"、", ",", "，", "/", "或", "及", "和", "與"}
@@ -80,6 +84,9 @@ def parse_limited_weeks(note):
         if error:
             return None, error
         found.update(weeks)
+    if _LAST_WEEK.search(raw) or _LAST_WEEK_ONLY.fullmatch(raw.strip()):
+        found.add(LAST_WEEK)
+        matched = True
     if matched:
         return found, None
     # A note consisting *only* of a week list may omit the prefix.
@@ -94,6 +101,23 @@ def parse_limited_weeks(note):
     return None, None
 
 
+def month_last_week(day):
+    """Last 1–7/8–14/etc block that actually exists in this month."""
+    last_day = calendar.monthrange(day.year, day.month)[1]
+    return (last_day - 1) // 7 + 1
+
+
+def week_matches(weeks, day):
+    """Whether a date meets fixed week numbers or the dynamic last-week rule."""
+    return (not weeks or week_of_month(day) in weeks
+            or (LAST_WEEK in weeks and week_of_month(day) == month_last_week(day)))
+
+
+def describe_weeks(weeks):
+    """Human-readable restriction for validation messages."""
+    return "、".join(["最後一週" if week == LAST_WEEK else f"第{week}週"
+                     for week in sorted(weeks or set())])
+
+
 def week_allowed(job, day):
-    weeks = job.get("weeks")
-    return not weeks or week_of_month(day) in weeks
+    return week_matches(job.get("weeks"), day)
