@@ -11,7 +11,8 @@ from schedule_fallback import shift_unplaced_pairs
 from team_rules import required_staff
 from cross_month import continuous_months, month_distance, cross_month_info
 from songchuan_group import is_songchuan, plan_songchuan_day
-from week_restrictions import parse_limited_weeks, week_allowed, visit_week_limits, month_week_ranges
+from week_restrictions import (parse_limited_weeks, week_allowed, visit_week_limits,
+                               shifted_visit_week_limits, month_week_ranges)
 
 st.set_page_config(
     page_title="耘箖環衛｜智慧排班",
@@ -865,7 +866,7 @@ with tab_customers:
                                 for week, first, last in month_week_ranges(month)
                             )
                         )
-                        st.caption("備註寫「限定第1、3週」且每月兩次，正常排第1、3週；若第1週完全沒有平日，兩趟一起順延到第2、4週。若只是撞班或師傅休假，不自動跨週。月底客戶可寫「限定最後一週」。")
+                        st.caption("備註寫「限定第1、3週」且每月兩次，優先排第1、3週；若第1週沒有平日，或撞班、師傅休假、客戶時段限制導致原週次排不齊，會嘗試整組順延第2、4週。兩趟都排得進去才會順延，否則保留原班表及待排項目。")
                     submitted = st.form_submit_button(
                         "儲存修改" if selected_record else "新增客戶",
                         type="primary"
@@ -1070,7 +1071,7 @@ with tab_generate:
         st.write("同區域優先、鄰近區域可跨區；水林／北港／新港可同日安排，優先補足低工時師傅。")
         st.write("鄰近區域暫留至少 45 分鐘、其他跨區至少 90 分鐘。交通緩衝僅為估算，正式派工請核對實際地址；未排入案件列入待排。")
         st.write("益壽國際各案場每次至少兩位師傅；松川精密所有當月據點固定同一天、全程只由同一組兩位師傅依序施工，不得拆成兩組四人。")
-        st.write("限定週次以星期一到星期日計算，每月1日所在週為第1週。每月兩次限定第1、3週時，正常各排一次；若第1週只有週末（沒有任何週一至週五），兩趟改為第2、4週。若第1週有平日但撞班、師傅休假或時段不合，仍保留待排，不自動跨週。")
+        st.write("限定週次以星期一到星期日計算，每月1日所在週為第1週。每月兩次限定第1、3週時，優先排第1、3週；若第1週沒有平日，直接改排第2、4週；若因撞班、師傅休假、指定時段等限制而無法排齊，補排後會嘗試兩趟整組改到第2、4週。兩趟都能安排才順延，不允許第1、4週或第2、3週混排；仍無法排齊則保留原班表並列待排。")
         st.write("松川精密廠內各處預留 5 分鐘移動，並保留至少 30 分鐘午休。原建議 08:00–10:00，兩人施工若不足可暫排至 14:00，但超時時段須先向客戶確認；若無法同日完成則列待排。")
     source = st.radio("本次排班資料來源", ["已儲存客戶（不用上傳）", "本次上傳的 Excel"],
                       horizontal=True, index=0 if saved_customers else 1)
@@ -1403,6 +1404,7 @@ with tab_schedule:
 
         with st.expander("週曆與手動調整（進階功能）", expanded=False):
             week_limits = {}
+            paired_week_limits = {}
             for record in saved_customers:
                 details = record.get("details") or {}
                 weeks, week_error = parse_limited_weeks(details.get("特殊限制／備註", ""))
@@ -1411,12 +1413,19 @@ with tab_schedule:
                     week_limits[customer_name] = weeks
                     visits = frequency(details.get("施工頻率", ""))
                     if visits > 1:
-                        for visit_num, allowed_weeks in enumerate(
-                                visit_week_limits(weeks, visits, month), start=1):
+                        base = visit_week_limits(weeks, visits, month)
+                        alternate = shifted_visit_week_limits(weeks, visits, month)
+                        for visit_num, allowed_weeks in enumerate(base, start=1):
+                            if alternate:
+                                # Each visit can use its original or shifted
+                                # week, but the two visits must move together.
+                                allowed_weeks = allowed_weeks | alternate[visit_num - 1]
                             week_limits[(customer_name, visit_num)] = allowed_weeks
+                        if alternate:
+                            paired_week_limits[customer_name] = {(1, 3), (2, 4)}
             edited, issues = show_calendar(
                 scheduled, leave, buffer, max_jobs, day_end_minutes,
-                week_limits=week_limits
+                week_limits=week_limits, paired_week_limits=paired_week_limits
             )
             if not issues and not edited.fillna("").reset_index(drop=True).equals(
                     scheduled.reindex(columns=edited.columns).fillna("").reset_index(drop=True)):
