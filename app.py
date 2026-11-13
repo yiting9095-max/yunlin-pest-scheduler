@@ -10,7 +10,7 @@ from schedule_repair import rescue_pending, pending_reason
 from team_rules import required_staff
 from cross_month import continuous_months, month_distance, cross_month_info
 from songchuan_group import is_songchuan, plan_songchuan_day
-from week_restrictions import parse_limited_weeks, week_allowed
+from week_restrictions import parse_limited_weeks, week_allowed, visit_week_limits
 
 st.set_page_config(
     page_title="耘箖環衛｜智慧排班",
@@ -420,14 +420,22 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
         permitted = allowed_days(row.get("可施工星期", ""))
         fixed_tech = str(row.get("指定防治師", "")).strip().upper()
         techs = [fixed_tech] if fixed_tech in "ABCD" and fixed_tech else list("ABCD")
+        # Two monthly visits with "限定第1、3週" must occur once in each
+        # specified Monday–Sunday calendar week, not twice in either week.
+        per_visit_weeks = visit_week_limits(weeks, count, start)
         for visit in range(count):
-            earliest = 1 + visit * (end // count)
-            latest = end if visit == count - 1 else (visit + 1) * (end // count) + 5
+            if weeks:
+                # Explicit calendar-week limits take precedence over the
+                # approximate date-of-month spacing heuristic.
+                earliest, latest = 1, end
+            else:
+                earliest = 1 + visit * (end // count)
+                latest = end if visit == count - 1 else (visit + 1) * (end // count) + 5
             jobs.append({
                 "name": name, "area": area, "duration": duration,
                 "pref": pref, "open_from": open_from, "open_until": open_until,
                 "permitted": permitted, "techs": techs, "min_staff": min_staff,
-                "weeks": weeks,
+                "weeks": per_visit_weeks[visit],
                 "visit": visit + 1, "earliest": earliest, "latest": latest,
                 "order": order,
             })
@@ -522,6 +530,11 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
             if (not job["earliest"] <= d.day <= job["latest"]
                     or not week_allowed(job, d)
                     or d.weekday() not in job["permitted"]):
+                continue
+            # A customer requiring multiple monthly visits should not be
+            # visited twice on the same day by different technicians.
+            if any(item["店家"] == job["name"] and item["日期"] == d.isoformat()
+                   for item in scheduled):
                 continue
             for team in teams:
                 if any(d.isoformat() in days_off[tech] or
@@ -828,9 +841,9 @@ with tab_customers:
                             "特殊限制／備註",
                             value=str(original.get("特殊限制／備註", "")),
                             key=form_prefix + "_notes",
-                            help="固定週次：限定第2週、限定第1、3週；隨月份變動：限定最後一週。28天月份最後一週是22–28日，其餘月份是29日至月底。"
+                            help="週次以星期一～星期日計算，每月1日所在的週為第1週。例：2027年1月第1週是1/1～1/3、第3週是1/11～1/17。月底可寫「限定最後一週」。"
                         )
-                        st.caption("備註可寫「限定第2週」「限定第1、3週」或「限定最後一週」。第1週=1–7日、第4週=22–28日；最後一週在28天月份是第4週，29–31天月份是第5週。")
+                        st.caption("週次採星期一～星期日，每月1日所在週算第1週。例：2027年1月第1週為1/1～1/3、第3週為1/11～1/17。可寫「限定第1、3週」或「限定最後一週」（依月份可能是第4、5、6週）。每月兩次且限定兩週時，會各排一次。")
                     submitted = st.form_submit_button(
                         "儲存修改" if selected_record else "新增客戶",
                         type="primary"
@@ -1035,7 +1048,7 @@ with tab_generate:
         st.write("同區域優先、鄰近區域可跨區；水林／北港／新港可同日安排，優先補足低工時師傅。")
         st.write("鄰近區域暫留至少 45 分鐘、其他跨區至少 90 分鐘。交通緩衝僅為估算，正式派工請核對實際地址；未排入案件列入待排。")
         st.write("益壽國際各案場每次至少兩位師傅；松川精密所有當月據點固定同一天、全程只由同一組兩位師傅依序施工，不得拆成兩組四人。")
-        st.write("備註「限定第2週」固定在8–14日；「限定最後一週」會依當月天數自動改為第4或第5週。限定第5週但當月沒有第5週時，保留待排、不擅自改到第4週。")
+        st.write("限定週次改採星期一到星期日（每月1日所在週為第1週）。例如2027年1月第1週1/1～1/3、第3週1/11～1/17；月底可能是第4、5或6週。每月兩次指定第1、3週時，各週各排一次；若無工作日則保留待排。")
         st.write("松川精密廠內各處預留 5 分鐘移動，並保留至少 30 分鐘午休。原建議 08:00–10:00，兩人施工若不足可暫排至 14:00，但超時時段須先向客戶確認；若無法同日完成則列待排。")
     source = st.radio("本次排班資料來源", ["已儲存客戶（不用上傳）", "本次上傳的 Excel"],
                       horizontal=True, index=0 if saved_customers else 1)
@@ -1374,6 +1387,11 @@ with tab_schedule:
                 if weeks and not week_error:
                     customer_name = str(details.get("客戶／案場") or record["customer_key"]).strip()
                     week_limits[customer_name] = weeks
+                    visits = frequency(details.get("施工頻率", ""))
+                    if visits > 1:
+                        for visit_num, allowed_weeks in enumerate(
+                                visit_week_limits(weeks, visits, month), start=1):
+                            week_limits[(customer_name, visit_num)] = allowed_weeks
             edited, issues = show_calendar(
                 scheduled, leave, buffer, max_jobs, day_end_minutes,
                 week_limits=week_limits
