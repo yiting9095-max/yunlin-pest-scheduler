@@ -36,6 +36,18 @@ def add_months(year, month, delta):
     return f"{index // 12:04d}-{index % 12 + 1:02d}"
 
 
+def explicit_roc_months(value, year):
+    """Recognize a field containing only ROC year/month lines, e.g. 115/2,115/4."""
+    raw = re.sub(r"\\s+", "", str(value or ""))
+    if not re.fullmatch(r"\\d{2,3}/\\d{1,2}(?:[、,，]\\d{2,3}/\\d{1,2})*", raw):
+        return None
+    entries = [(int(y) + 1911, int(m)) for y, m in
+               re.findall(r"(\\d{2,3})/(\\d{1,2})", raw)]
+    if not entries or any(not 1 <= month <= 12 for _, month in entries):
+        return None
+    return {month for entry_year, month in entries if entry_year == year}
+
+
 def annual_months_from_note(note):
     """Explicit recurring calendar months, e.g. 每年2月4月6月8月10月12月.
 
