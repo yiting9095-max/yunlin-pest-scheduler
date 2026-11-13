@@ -38,11 +38,12 @@ def add_months(year, month, delta):
 
 def explicit_roc_months(value, year):
     """Recognize a field containing only ROC year/month lines, e.g. 115/2,115/4."""
-    raw = re.sub(r"\\s+", "", str(value or ""))
-    if not re.fullmatch(r"\\d{2,3}/\\d{1,2}(?:[、,，]\\d{2,3}/\\d{1,2})*", raw):
+    raw = re.sub(r"\s*[\r\n]+\s*", "、", str(value or "").strip())
+    raw = re.sub(r"[ \t]+", "", raw)
+    if not re.fullmatch(r"\d{2,3}/\d{1,2}(?:[、,，]\d{2,3}/\d{1,2})*", raw):
         return None
     entries = [(int(y) + 1911, int(m)) for y, m in
-               re.findall(r"(\\d{2,3})/(\\d{1,2})", raw)]
+               re.findall(r"(\d{2,3})/(\d{1,2})", raw)]
     if not entries or any(not 1 <= month <= 12 for _, month in entries):
         return None
     return {month for entry_year, month in entries if entry_year == year}
@@ -54,11 +55,11 @@ def annual_months_from_note(note):
     Unlike historical ROC lists, this is a clear annual scheduling rule.
     Return None when the note does not explicitly specify recurring months.
     """
-    raw = re.sub(r"\\s+", "", str(note or ""))
-    match = re.search(r"每年((?:\\d{1,2}月[、,，]*){2,})", raw)
+    raw = re.sub(r"\s+", "", str(note or ""))
+    match = re.search(r"每年((?:\d{1,2}月[、,，]*){2,})", raw)
     if not match:
         return None
-    months = [int(value) for value in re.findall(r"(\\d{1,2})月", match.group(1))]
+    months = [int(value) for value in re.findall(r"(\d{1,2})月", match.group(1))]
     if not months or any(not 1 <= value <= 12 for value in months):
         return None
     return set(months)
