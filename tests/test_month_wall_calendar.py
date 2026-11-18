@@ -32,7 +32,44 @@ class MonthWallCalendarTests(unittest.TestCase):
         self.assertIn("--week-rows:5", html)
         self.assertEqual(html.count('class="day-number"') + html.count('class="day outside"'), 35)
         self.assertEqual(calendar_filename("2027-08"),
-                         "耘箖環衛_2027-08_整月排班月曆.html")
+                         "耘箖環衛_2027-08_全體師傅_整月排班月曆.html")
+        self.assertEqual(calendar_filename("2027-08", "C"),
+                         "耘箖環衛_2027-08_C師傅_整月排班月曆.html")
+
+    def test_each_technician_sees_only_their_jobs_including_collaboration(self):
+        data = pd.DataFrame([
+            {"日期": "2026-12-10", "開始": "08:00", "結束": "08:40",
+             "店家": "A單人", "師傅": "A", "協作師傅": ""},
+            {"日期": "2026-12-10", "開始": "09:00", "結束": "09:40",
+             "店家": "B主C協作", "師傅": "B", "協作師傅": "C"},
+            {"日期": "2026-12-11", "開始": "10:00", "結束": "10:40",
+             "店家": "A主D協作", "師傅": "A", "協作師傅": "D"},
+        ])
+        a = build_month_wall_calendar("2026-12", data, technician="A")
+        self.assertIn("A單人", a)
+        self.assertIn("A主D協作", a)
+        self.assertNotIn("B主C協作", a)
+        self.assertIn("本頁已排 2 趟", a)
+        self.assertIn("A 師傅專屬月曆", a)
+
+        c = build_month_wall_calendar("2026-12", data, technician="C")
+        self.assertIn("B主C協作", c)
+        self.assertNotIn("A單人", c)
+        self.assertNotIn("A主D協作", c)
+        self.assertIn("本頁已排 1 趟", c)
+
+        d = build_month_wall_calendar("2026-12", data, technician="D")
+        self.assertIn("A主D協作", d)
+        self.assertNotIn("B主C協作", d)
+
+        full = build_month_wall_calendar("2026-12", data, technician="全部")
+        self.assertIn("本頁已排 3 趟", full)
+        self.assertIn("A單人", full)
+        self.assertIn("B主C協作", full)
+
+    def test_invalid_technician_is_rejected(self):
+        with self.assertRaises(ValueError):
+            build_month_wall_calendar("2026-12", pd.DataFrame(), technician="X")
 
     def test_empty_schedule_and_no_mutation(self):
         html = build_month_wall_calendar("2026-11", pd.DataFrame())
