@@ -1,6 +1,7 @@
 from datetime import date, datetime, timedelta, time
 from calendar import monthrange
 import io
+import os
 from itertools import combinations
 import pandas as pd
 import streamlit as st
@@ -11,6 +12,7 @@ from schedule_fallback import shift_unplaced_pairs
 from team_rules import required_staff
 from customer_constraints import effective_weekdays, customer_start_options
 from month_wall_calendar import build_month_wall_calendar, calendar_filename
+from schedule_ai_advisor import build_advice_context, request_schedule_advice
 from cross_month import (continuous_months, month_distance, cross_month_info,
                          annual_months_from_note, explicit_roc_months)
 from songchuan_group import is_songchuan, plan_songchuan_day
@@ -1399,6 +1401,96 @@ with tab_schedule:
         metrics[2].metric("排班師傅", "A · B · C · D")
         if not pending.empty:
             st.warning(f"還有 {len(pending)} 趟待排或待確認，請展開下方待排清單。")
+        with st.expander("🤖 AI 臨時調班諮詢", expanded=False):
+            st.caption(
+                "例如：A 師傅突然請假、客戶臨時改時間、下雨延後或緊急插單。"
+                "AI 會參考目前已儲存的班表提出調整方案，但不會直接修改或儲存。"
+            )
+            st.caption(
+                "送出後會將相關日期的班表與必要施工限制傳給 AI 服務分析；"
+                "不傳送客戶地址、電話等獨立欄位。請勿在問題中填寫私人聯絡資料。"
+            )
+            ai_api_key = os.getenv("OPENAI_API_KEY", "").strip()
+            if not ai_api_key:
+                try:
+                    ai_api_key = str(st.secrets.get("OPENAI_API_KEY", "")).strip()
+                except Exception:
+                    ai_api_key = ""
+            if not ai_api_key:
+                st.warning(
+                    "AI 諮詢窗格已建立，但尚未啟用："
+                    "需先在 Render 服務的 Environment 設定 OPENAI_API_KEY，"
+                    "重新部署後即可在這裡直接提問。"
+                )
+            ai_history_key = f"ai_schedule_chat_{month_key}"
+            if ai_history_key not in st.session_state:
+                st.session_state[ai_history_key] = []
+            with st.form(key=f"ai_schedule_form_{month_key}"):
+                ai_date_col, ai_tech_col = st.columns([2, 1])
+                with ai_date_col:
+                    ai_default_day = (date.today() if date.today().year == month.year
+                                      and date.today().month == month.month
+                                      else month.replace(day=1))
+                    ai_incident_day = st.date_input(
+                        "突發狀況發生日期",
+                        value=ai_default_day,
+                        min_value=month.replace(day=1),
+                        max_value=month.replace(day=monthrange(month.year, month.month)[1]),
+                        key=f"ai_incident_day_{month_key}",
+                    )
+                with ai_tech_col:
+                    ai_involved_tech = st.selectbox(
+                        "涉及哪位師傅",
+                        ["全部", "A", "B", "C", "D"],
+                        key=f"ai_involved_tech_{month_key}",
+                    )
+                ai_question = st.text_area(
+                    "請描述突發狀況",
+                    placeholder="例如：12/10 A 師傅臨時請假，當天的工作能怎麼改？"
+                                "請先列出受影響店家，再提出不撞班的候選方案。",
+                    height=100,
+                    key=f"ai_question_{month_key}",
+                )
+                ai_submit = st.form_submit_button(
+                    "詢問 AI 如何調班", type="primary",
+                    disabled=not bool(ai_api_key),
+                )
+            if ai_submit:
+                if not ai_question.strip():
+                    st.warning("請先輸入發生了什麼狀況。")
+                else:
+                    with st.spinner("正在比對已儲存班表並產生調班建議…"):
+                        try:
+                            ai_context = build_advice_context(
+                                month, scheduled, pending, saved_customers,
+                                ai_incident_day, technician=ai_involved_tech,
+                                buffer_minutes=buffer, max_jobs=max_jobs,
+                                leave=leave, end_minutes=day_end_minutes,
+                                question=ai_question,
+                            )
+                            ai_answer = request_schedule_advice(
+                                ai_api_key, ai_context, ai_question,
+                                history=st.session_state[ai_history_key],
+                            )
+                        except (ValueError, RuntimeError) as exc:
+                            st.error(str(exc))
+                        except Exception:
+                            st.error("AI 諮詢暫時無法使用，請稍後再試。")
+                        else:
+                            st.session_state[ai_history_key].extend([
+                                {"role": "user",
+                                 "content": f"【{ai_incident_day}／{ai_involved_tech}】{ai_question.strip()}"},
+                                {"role": "assistant", "content": ai_answer},
+                            ])
+            for ai_message in st.session_state[ai_history_key][-12:]:
+                with st.chat_message(ai_message["role"]):
+                    st.markdown(ai_message["content"])
+            if st.session_state[ai_history_key]:
+                if st.button("清除這個月份的 AI 諮詢紀錄",
+                             key=f"clear_ai_schedule_chat_{month_key}"):
+                    st.session_state[ai_history_key] = []
+                    st.rerun()
+            st.caption("AI 建議不是已確認的可排空檔；正式修改前仍需核對客戶限制、交通、休假與衝突。")
         st.markdown("#### 🗓️ 整月月曆｜每位師傅一列")
         st.caption("全部施工都在同一張月曆：星期日到星期六，每週固定 A、B、C、D 各一列；雙人施工列在兩位師傅名下。")
         month_html = build_month_wall_calendar(month, scheduled, len(pending))
