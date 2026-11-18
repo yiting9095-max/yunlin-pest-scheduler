@@ -28,6 +28,15 @@ TENTATIVE_PAIRS = (
 
 CONFIRMED_SET = {frozenset(pair) for pair in CONFIRMED_PAIRS}
 TENTATIVE_SET = {frozenset(pair) for pair in TENTATIVE_PAIRS}
+# Preserve existing 45-minute legacy assumptions for already-saved jobs.
+# These pairs are NOT preferred routes and are not claimed to be verified.
+LEGACY_NEARBY_GROUPS = (
+    {"水林", "北港", "新港"},
+    {"麥寮", "台西", "東勢", "崙背", "褒忠"},
+    {"虎尾", "土庫", "元長", "斗南"},
+    {"斗六", "林內", "古坑", "莿桐"},
+    {"西螺", "二崙", "崙背", "莿桐"},
+)
 
 ROUTE_GUIDANCE = (
     ("虎尾＋土庫", "虎尾市區半天、土庫另半天；土庫案多可接褒忠"),
@@ -98,9 +107,16 @@ def area_relation(left, right):
 
     Tentative or unknown pairs MUST retain the 90-minute conservative floor.
     """
-    return 0 if route_pair_rank(left, right) == 0 else (
-        1 if route_pair_rank(left, right) == 1 else 2
-    )
+    rank = route_pair_rank(left, right)
+    if rank == 0:
+        return 0
+    if rank == 1:
+        return 1
+    a, b = normalized_area(left), normalized_area(right)
+    if a and b and any(a in group and b in group
+                       for group in LEGACY_NEARBY_GROUPS):
+        return 1
+    return 2
 
 
 def route_fit(area, appointments, begin, finish):
