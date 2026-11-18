@@ -13,6 +13,9 @@ from team_rules import required_staff
 from customer_constraints import effective_weekdays, customer_start_options
 from month_wall_calendar import build_month_wall_calendar, calendar_filename
 from schedule_ai_advisor import build_advice_context, request_schedule_advice
+from route_preferences import (normalized_area, area_relation, route_fit,
+                               route_day_preference, fixed_route_weekday,
+                               route_guidance_rows)
 from cross_month import (continuous_months, month_distance, cross_month_info,
                          annual_months_from_note, explicit_roc_months)
 from songchuan_group import is_songchuan, plan_songchuan_day
@@ -324,35 +327,8 @@ def frequency(value):
     if any(x in s for x in ("每月", "每一月", "一月一次")): return 1
     return 0
 
-# 鄰近區域群組為排班啟發式規則，並非即時導航路程。
-# 將縣市前綴去掉，讓「雲林縣水林鄉」與「水林」可互相比對。
-def normalized_area(value):
-    area = str(value).strip().replace("臺", "台").replace(" ", "")
-    for prefix in ("雲林縣", "嘉義縣", "嘉義市", "台南市", "臺南市"):
-        if area.startswith(prefix):
-            area = area[len(prefix):]
-    for suffix in ("鄉", "鎮", "市", "區"):
-        if area.endswith(suffix):
-            area = area[:-1]
-    return area
-
-NEARBY_AREAS = (
-    {"水林", "北港", "新港"},
-    {"麥寮", "台西", "東勢", "崙背", "褒忠"},
-    {"虎尾", "土庫", "元長", "斗南"},
-    {"斗六", "林內", "古坑", "莿桐"},
-    {"西螺", "二崙", "崙背", "莿桐"},
-)
-
-def area_relation(left, right):
-    a, b = normalized_area(left), normalized_area(right)
-    if not a or not b:
-        return 2
-    if a == b:
-        return 0
-    if any(a in group and b in group for group in NEARBY_AREAS):
-        return 1
-    return 2
+# 區域名稱、優先配線與保守交通級距集中於 route_preferences.py。
+# 此處保留 area_relation 匯入，讓主排班及補排使用相同規則。
 
 def allocate(df, start, travel, limit, days_off, end_minutes=1020):
     """每日低工時優先補足；同區域優先，跨區保守緩衝，保留午休。"""
@@ -436,6 +412,18 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
             open_until = max(start_options) + duration
         permitted = effective_weekdays(
             row.get("可施工星期", ""), row.get("特殊限制／備註", ""))
+        fixed_weekday = fixed_route_weekday(name, area)
+        if fixed_weekday is not None:
+            # 北港鬥牛牛排館週二施工；與客戶既有可施工日取交集，
+            # 不因路線建議而強行覆蓋原有禁排日。
+            permitted = set(permitted) & {fixed_weekday}
+            if not permitted:
+                pending.append({
+                    "店家": name,
+                    "原因": "北港鬥牛牛排館固定週二，但客戶可施工星期／公休備註不允許週二",
+                    "建議處理": "請向客戶確認週二是否可施工，未確認前保留待排",
+                })
+                continue
         if not permitted:
             pending.append({"店家": name, "原因": "客戶可施工星期與平日排班規則衝突",
                             "建議處理": "請確認星期、公休備註及週一至週五排班規則"})
@@ -606,8 +594,17 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
                         workloads.append(sum(x["finish"] - x["begin"] for x in appointments))
                     if not valid:
                         continue
+                    route_scores = [
+                        route_fit(job["area"], occupied[(d, tech)], begin, finish)
+                        for tech in team
+                    ]
                     score = (
                         0 if finish <= 1020 else 1,
+                        route_day_preference(job["area"], d),
+                        max(r[0] for r in route_scores),
+                        sum(r[0] for r in route_scores),
+                        sum(r[1] for r in route_scores),
+                        sum(r[2] for r in route_scores),
                         0 if min(workloads) < 240 else 1,
                         min(workloads),
                         sum(workloads),
@@ -1103,7 +1100,9 @@ with tab_generate:
     st.caption("預設使用永久客戶資料庫；需要調整下班時間或休假時，請開啟上方「排班設定」。重新排班會覆蓋該月原班表。")
     with st.expander("查看完整排班規則", expanded=False):
         st.write(f"週一至週五 08:00 開始，優先 17:00 前完工；必要時可延長至 {end_of_day:%H:%M}。11:00–14:30 保留至少 30 分鐘午休。")
-        st.write("同區域優先、鄰近區域可跨區；水林／北港／新港可同日安排，優先補足低工時師傅。")
+        st.write("同區域優先，依指定配線表優先集中同日、同半天；員林優先週一，北港鬥牛牛排館固定週二。路線為偏好，不會覆蓋客戶施工時段、休假、週次或人力限制。")
+        st.dataframe(pd.DataFrame(route_guidance_rows()), hide_index=True, use_container_width=True)
+        st.caption("大埤、小東／新光、竹山＋信義等先作候選；憶滿樓、湖山水庫、永光、古坑休息站、麥寮橋頭／後安、四湖百鴻、口湖三井仍須核對門牌及車程。")
         st.write("鄰近區域暫留至少 45 分鐘、其他跨區至少 90 分鐘。交通緩衝僅為估算，正式派工請核對實際地址；未排入案件列入待排。")
         st.write("益壽國際各案場每次至少兩位師傅；松川精密所有當月據點固定同一天、全程只由同一組兩位師傅依序施工，不得拆成兩組四人。")
         st.write("限定週次以星期一到星期日計算，每月1日所在週為第1週。每月兩次限定第1、3週時，優先排第1、3週；若第1週沒有平日，直接改排第2、4週；若因撞班、師傅休假、指定時段等限制而無法排齊，補排後會嘗試兩趟整組改到第2、4週。兩趟都能安排才順延，不允許第1、4週或第2、3週混排；仍無法排齊則保留原班表並列待排。")
