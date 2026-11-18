@@ -106,13 +106,31 @@ def area_relation(left, right):
 def route_fit(area, appointments, begin, finish):
     """Rank a feasible placement for route clustering; lower is preferred.
 
-    Return (best relationship, number of area changes). An empty day ranks
-    between tentative nearby and an unrelated existing route. The caller
-    must validate time, travel, breaks and staffing BEFORE using this score.
+    Return (best relationship, half-day penalty, area changes). An empty
+    day ranks between tentative pairs and unrelated routes. The half-day
+    score softly clusters the same area in one half and a paired area in
+    the other half; fixed customer hours always take precedence.
     """
     if not appointments:
-        return 3, 0
+        return 3, 0, 0
     rank = min(route_pair_rank(area, item.get("area", "")) for item in appointments)
+    current_half = 0 if begin < 720 else 1
+    same_area = [x for x in appointments
+                 if route_pair_rank(area, x.get("area", "")) == 0]
+    nearby_other = [x for x in appointments
+                    if route_pair_rank(area, x.get("area", "")) == 1]
+    if same_area:
+        halfday_penalty = int(not any(
+            (int(x["begin"]) < 720) == (current_half == 0)
+            for x in same_area
+        ))
+    elif nearby_other:
+        halfday_penalty = int(not any(
+            (int(x["begin"]) < 720) != (current_half == 0)
+            for x in nearby_other
+        ))
+    else:
+        halfday_penalty = 0
     ordered = sorted(
         [(int(x["begin"]), normalized_area(x.get("area", ""))) for x in appointments]
         + [(int(begin), normalized_area(area))]
@@ -120,7 +138,7 @@ def route_fit(area, appointments, begin, finish):
     transitions = sum(
         a != b for (_, a), (_, b) in zip(ordered, ordered[1:])
     )
-    return rank, transitions
+    return rank, halfday_penalty, transitions
 
 
 def route_day_preference(area, day):
