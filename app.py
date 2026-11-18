@@ -600,7 +600,7 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
                     ]
                     score = (
                         0 if finish <= 1020 else 1,
-                        route_day_preference(job["area"], d),
+                        route_day_preference(job["area"], d, job["name"]),
                         max(r[0] for r in route_scores),
                         sum(r[0] for r in route_scores),
                         sum(r[1] for r in route_scores),
