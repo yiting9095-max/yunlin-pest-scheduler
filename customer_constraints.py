@@ -24,6 +24,11 @@ def effective_weekdays(value, note=""):
     notes = unicodedata.normalize("NFKC", str(note or "")).replace("周", "週")
     closed = set()
     for line in notes.splitlines():
+        # 「W2公休施工」表示店家公休日允許施工，不是週二禁排。
+        # 僅移除明確「公休施工」的片語，其他禁排日仍正常解析。
+        line = re.sub(
+            r"(?:W\s*[1-7]|(?:週|星期|禮拜)\s*[一二三四五六日天])"
+            r"\s*公休\s*(?:可)?施工", "", line, flags=re.I)
         if not any(word in line for word in ("公休", "休息", "不安排", "不能排")):
             continue
         for match in re.finditer(
