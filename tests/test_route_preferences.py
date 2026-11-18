@@ -31,6 +31,10 @@ class RoutePreferencesTests(unittest.TestCase):
                 self.assertEqual(area_relation(right, left), 1)
                 self.assertEqual(route_pair_rank(left, right), 1)
 
+    def test_legacy_nearby_buffers_do_not_become_route_priorities(self):
+        self.assertEqual(area_relation("虎尾", "斗南"), 1)
+        self.assertEqual(route_pair_rank("虎尾", "斗南"), 4)
+
     def test_tentative_and_unverified_pairs_keep_conservative_buffer(self):
         for left, right in (
             ("斗南", "大埤"), ("斗六", "小東"),
