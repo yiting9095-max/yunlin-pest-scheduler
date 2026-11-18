@@ -42,7 +42,7 @@ html, body, [data-testid="stApp"] {
 }
 [data-testid="stAppViewContainer"] {background: var(--yl-bg);}
 [data-testid="stHeader"] {background: rgba(246, 249, 247, 0.95);}
-.block-container {max-width: 1150px; padding-top: 1.1rem; padding-bottom: 3rem;}
+.block-container {max-width: 1600px; padding-top: 1.1rem; padding-bottom: 3rem;}
 section[data-testid="stSidebar"] {
   background: #FFFFFF;
   border-right: 1px solid var(--yl-border);
@@ -1501,8 +1501,9 @@ with tab_schedule:
             mime="text/html",
             key=f"download_wall_calendar_{month_key}",
         )
-        with st.expander("預覽整月月曆（師傅分列）", expanded=True):
-            st.components.v1.html(month_html, height=870, scrolling=True)
+        with st.expander("🔎 放大預覽整月月曆（師傅分列）", expanded=True):
+            st.caption("已放大字體與每日格子；案件較多時，可在該師傅的日期格內上下捲動。")
+            st.components.v1.html(month_html, height=1510, scrolling=True)
         if not scheduled.empty:
             day_options = sorted(scheduled["日期"].dropna().astype(str).unique().tolist())
             filter_day, filter_tech = st.columns([2, 1])
