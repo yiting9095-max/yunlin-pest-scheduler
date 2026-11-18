@@ -157,9 +157,16 @@ def route_fit(area, appointments, begin, finish):
     return rank, halfday_penalty, transitions
 
 
-def route_day_preference(area, day):
-    """Soft weekday preference: cluster 員林 jobs on Mondays where feasible."""
-    if normalized_area(area) == "員林":
+def route_day_preference(area, day, shop_name=""):
+    """Soft weekday preference: cluster 員林 jobs on Mondays where feasible.
+
+    Imported records sometimes use the broad area "彰化", so use a shop name
+    containing 員林 only as a soft hint (never to shorten travel buffers).
+    """
+    yuanlin = normalized_area(area) == "員林" or (
+        normalized_area(area) == "彰化" and "員林" in str(shop_name or "")
+    )
+    if yuanlin:
         return 0 if day.weekday() == 0 else 1
     return 0
 
