@@ -43,6 +43,9 @@ class ScheduleAIAdvisorTests(unittest.TestCase):
         self.assertEqual(context["每日各師傅已排趟數"]["2026-12-10"]["B"], 1)
         self.assertEqual(context["施工規則"]["休假日期"]["A"], ["2026-12-10"])
         self.assertEqual(context["相關客戶施工限制"][0]["店家"], "甲公司")
+        self.assertTrue(any("虎尾＋土庫" in x["建議路線"]
+                            for x in context["區域路線優先搭配"]))
+        self.assertIn("湖山水庫", context["待補門牌／核對車程地點"])
         self.assertNotIn("0912345678", str(context))
         self.assertNotIn("不可傳送的地址", str(context))
         self.assertNotIn("_day", str(context))
