@@ -1,8 +1,9 @@
-"""One-sheet monthly wall calendar, selectable by technician.
+"""One printable monthly calendar with every technician on a separate row.
 
-A two-technician job appears in both technicians' individual calendars.
-Uses existing saved schedules; never modifies the scheduling database.
-The standalone HTML is A3-landscape print-ready.
+The seven weekday columns remain aligned by date. Each calendar week contains
+one row per technician (A, B, C, D), showing all that person's visits on each
+date. Collaborative visits appear in both participants' rows. The saved
+schedule is read-only: this module never updates the database.
 """
 import calendar
 from datetime import date
@@ -13,24 +14,25 @@ import pandas as pd
 
 WEEKDAYS = ("日", "一", "二", "三", "四", "五", "六")
 TECH_COLORS = {
-    "A": ("#e4f1ff", "#154f92"),
-    "B": ("#e4f5e7", "#27643b"),
-    "C": ("#fff0d9", "#9b5700"),
-    "D": ("#f2e6ff", "#70419b"),
+    "A": ("#e7f1ff", "#1e5797"),
+    "B": ("#e7f5e8", "#2b7548"),
+    "C": ("#fff1dc", "#a05b12"),
+    "D": ("#f2e8ff", "#74469b"),
 }
+TECHNICIANS = ("A", "B", "C", "D")
 
 
 def _safe(value):
-    if pd.isna(value):
+    if value is None or pd.isna(value):
         return ""
     return escape(str(value).strip(), quote=True)
 
 
 def _tech_code(value):
-    """Normalize empty/missing staff labels and avoid treating NaN as a technician."""
     if value is None or pd.isna(value):
         return ""
-    return str(value).strip().upper()
+    text = str(value).strip().upper()
+    return "" if text in ("NAN", "NONE") else text
 
 
 def _entries_by_day(df, technician=None):
@@ -38,11 +40,10 @@ def _entries_by_day(df, technician=None):
     if df is None or df.empty:
         return grouped
     for _, row in df.iterrows():
-        if technician and technician != "全部":
-            lead = _tech_code(row.get("師傅"))
-            assistant = _tech_code(row.get("協作師傅"))
-            if technician not in (lead, assistant):
-                continue
+        lead = _tech_code(row.get("師傅"))
+        assistant = _tech_code(row.get("協作師傅"))
+        if technician and technician != "全部" and technician not in (lead, assistant):
+            continue
         day = str(row.get("日期", ""))[:10]
         try:
             date.fromisoformat(day)
@@ -50,148 +51,226 @@ def _entries_by_day(df, technician=None):
             continue
         grouped.setdefault(day, []).append(row)
     for items in grouped.values():
-        items.sort(key=lambda row: (str(row.get("開始", "")), str(row.get("師傅", "")),
-                                    str(row.get("店家", ""))))
+        items.sort(key=lambda row: (
+            str(row.get("開始", "")),
+            _tech_code(row.get("師傅")),
+            str(row.get("店家", "")),
+        ))
     return grouped
 
 
-def build_month_wall_calendar(month, scheduled, pending_count=0, technician=None):
-    """Build a single monthly sheet for A/B/C/D, or all staff when None/全部.
+def _technician_rows(entries, selected=None):
+    if selected:
+        return [selected]
+    found = set()
+    has_unassigned = False
+    for items in entries.values():
+        for job in items:
+            lead = _tech_code(job.get("師傅"))
+            assistant = _tech_code(job.get("協作師傅"))
+            found.update(x for x in (lead, assistant) if x)
+            if not lead and not assistant:
+                has_unassigned = True
+    result = list(TECHNICIANS)
+    result.extend(sorted(found - set(TECHNICIANS)))
+    if has_unassigned:
+        result.append("未指定")
+    return result
 
-    A technician is counted for collaborative jobs whether listed as the
-    primary or the assisting technician. Each job appears only once per sheet.
+
+def _jobs_for_technician(jobs, technician):
+    if technician == "未指定":
+        return [job for job in jobs if not _tech_code(job.get("師傅"))
+                and not _tech_code(job.get("協作師傅"))]
+    return [job for job in jobs if technician in (
+        _tech_code(job.get("師傅")), _tech_code(job.get("協作師傅")))]
+
+
+def _job_html(job, technician):
+    lead = _tech_code(job.get("師傅"))
+    assistant = _tech_code(job.get("協作師傅"))
+    crew = "＋".join(x for x in dict.fromkeys((lead, assistant)) if x)
+    start = _safe(job.get("開始"))
+    end = _safe(job.get("結束"))
+    shop = _safe(job.get("店家"))
+    region = _safe(job.get("區域"))
+    bg, border = TECH_COLORS.get(technician, ("#eef1f5", "#566275"))
+    return (
+        f'<div class="job" style="--job-bg:{bg};--job-border:{border}" '
+        f'title="{start}–{end}　{shop}　{_safe(crew)}　{region}">'
+        f'<span class="when">{start}</span> '
+        f'<span class="name">{shop}</span>'
+        f'<span class="crew"> [{_safe(crew)}]</span></div>'
+    )
+
+
+def build_month_wall_calendar(month, scheduled, pending_count=0, technician=None):
+    """Render one A3 sheet, with dates as columns and technicians as rows.
+
+    By default every technician appears together, not in separate calendars.
+    The optional technician argument is retained for compatibility with callers.
     """
     if technician is not None:
         technician = str(technician).strip().upper()
-        if technician not in ("A", "B", "C", "D", "全部"):
+        if technician not in (*TECHNICIANS, "全部"):
             raise ValueError("師傅必須是 A、B、C、D 或全部")
-    selected_tech = technician if technician in ("A", "B", "C", "D") else None
+    selected = technician if technician in TECHNICIANS else None
     if isinstance(month, str):
         year, number = map(int, month[:7].split("-"))
     else:
         year, number = month.year, month.month
-    entries = _entries_by_day(scheduled, selected_tech)
+
+    entries = _entries_by_day(scheduled, selected)
+    technicians = _technician_rows(entries, selected)
     first_weekday, day_count = calendar.monthrange(year, number)
-    # calendar.monthrange uses Monday=0; wall calendar begins Sunday.
-    offset = (first_weekday + 1) % 7
-    cells = offset + day_count
-    week_rows = (cells + 6) // 7
-    total = week_rows * 7
+    offset = (first_weekday + 1) % 7  # Sunday-first calendar
+    week_rows = (offset + day_count + 6) // 7
+    total_jobs = sum(len(items) for items in entries.values())
+
+    header = '<div class="week-head corner">師傅</div>' + "".join(
+        f'<div class="week-head{" weekend" if index in (0, 6) else ""}">'
+        f'星期{weekday}</div>'
+        for index, weekday in enumerate(WEEKDAYS)
+    )
+
+    weeks_html = []
+    for week_index in range(week_rows):
+        dates = []
+        date_headers = [
+            f'<div class="date-head corner">第 {week_index + 1} 週</div>'
+        ]
+        for weekday in range(7):
+            day_number = week_index * 7 + weekday - offset + 1
+            valid = 1 <= day_number <= day_count
+            day_key = f"{year:04d}-{number:02d}-{day_number:02d}" if valid else None
+            dates.append(day_key)
+            if valid:
+                date_headers.append(
+                    f'<div class="day-number{" weekend" if weekday in (0, 6) else ""}">'
+                    f'{day_number}<span class="day-count">'
+                    f'{len(entries.get(day_key, []))} 趟</span></div>'
+                )
+            else:
+                date_headers.append('<div class="day outside"></div>')
+
+        rows_html = []
+        for technician_name in technicians:
+            bg, border = TECH_COLORS.get(technician_name, ("#eef1f5", "#566275"))
+            rows_html.append(
+                f'<div class="tech-label" style="--job-bg:{bg};--job-border:{border}">'
+                f'{_safe(technician_name)}</div>'
+            )
+            for weekday, day_key in enumerate(dates):
+                if day_key is None:
+                    rows_html.append('<div class="tech-cell outside"></div>')
+                    continue
+                jobs = _jobs_for_technician(entries.get(day_key, []), technician_name)
+                density = " very-dense" if len(jobs) >= 9 else (
+                    " dense" if len(jobs) >= 5 else "")
+                weekend = " weekend" if weekday in (0, 6) else ""
+                rows_html.append(
+                    f'<div class="tech-cell{density}{weekend}" '
+                    f'data-day="{day_key}" data-tech="{_safe(technician_name)}">'
+                    + "".join(_job_html(job, technician_name) for job in jobs)
+                    + '</div>'
+                )
+        weeks_html.append(
+            f'<section class="week" style="--tech-rows:{len(technicians)}">'
+            + "".join(date_headers) + "".join(rows_html) + '</section>'
+        )
+
+    view_name = f"{selected} 師傅月曆" if selected else "全體師傅｜每人一列"
+    legend = "".join(
+        f'<span><i class="swatch" style="background:{TECH_COLORS[tech][1]}"></i>'
+        f'{tech} 師傅</span>'
+        for tech in TECHNICIANS if tech in technicians
+    )
     styles = """
 :root { color-scheme: light; }
 * { box-sizing: border-box; }
-body { margin: 0; color: #1c2735; background: #f1f3f7;
+body { margin: 0; background: #eef1f5; color: #1d2939;
        font-family: "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif; }
 .toolbar { display: flex; align-items: center; justify-content: space-between;
-           gap: 12px; padding: 12px 14px; background: white; }
+           gap: 10px; padding: 12px 16px; background: white; }
 .toolbar small { color: #64748b; }
 .print-btn { border: 0; border-radius: 8px; padding: 10px 16px;
-             background: #173c66; color: white; font-size: 14px; cursor: pointer; }
-.sheet { background: white; margin: 0 auto; padding: 10mm;
-         width: 420mm; max-width: none; min-height: 297mm; }
+             background: #173c66; color: white; cursor: pointer; }
+.sheet { width: 420mm; min-height: 297mm; padding: 9mm; margin: 0 auto;
+         background: white; }
 .heading { display: flex; align-items: flex-end; justify-content: space-between;
-           padding-bottom: 8px; border-bottom: 3px solid #173c66; gap: 20px; }
-.brand { font-size: 16px; font-weight: 800; color: #173c66; }
-.month { font-size: 29px; font-weight: 900; letter-spacing: 1px; }
-.sub { font-size: 10px; color: #5c697a; text-align: right; }
-.legend { display: flex; gap: 14px; align-items: center; padding: 8px 0;
-          font-size: 11px; color: #334155; flex-wrap: wrap; }
-.legend span { display: inline-flex; align-items: center; gap: 4px; }
-.swatch { display: inline-block; width: 11px; height: 11px; border-radius: 3px; }
-.calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
-            grid-template-rows: 11mm repeat(var(--week-rows), minmax(0, 1fr));
-            border-top: 1px solid #8a98a8; border-left: 1px solid #8a98a8;
-            height: 245mm; }
-.week-head { background: #eaf0f7; text-align: center; padding: 7px 2px;
-             border-right: 1px solid #8a98a8; border-bottom: 1px solid #8a98a8;
-             font-size: 13px; font-weight: 800; }
-.week-head.weekend { background: #fbe9e9; color: #a82e38; }
-.day { min-width: 0; min-height: 0; overflow: hidden;
-       border-right: 1px solid #8a98a8; border-bottom: 1px solid #8a98a8;
-       padding: 3px 4px; }
-.day.outside { background: #f6f7f9; }
-.day.weekend { background: #fffafa; }
-.day-number { font-size: 15px; font-weight: 800; margin-bottom: 2px; }
-.day.weekend .day-number { color: #bc3440; }
-.count { font-size: 8px; color: #6c7684; font-weight: 400; margin-left: 4px; }
-.job { font-size: 6.6px; line-height: 1.1; padding: 1px 2px; margin: 0;
-       border-left: 3px solid var(--tech-border); background: var(--tech-bg);
-       border-radius: 2px; break-inside: avoid; overflow-wrap: anywhere; }
-.job .when { font-weight: 800; white-space: nowrap; }
+           padding-bottom: 5px; border-bottom: 3px solid #173c66; }
+.brand { font-size: 14px; font-weight: 800; color: #173c66; }
+.month { font-size: 24px; font-weight: 900; }
+.sub { font-size: 10px; color: #59677b; text-align: right; }
+.legend { display: flex; gap: 12px; padding: 5px 0; font-size: 10px;
+          align-items: center; flex-wrap: wrap; }
+.legend span { display: inline-flex; gap: 4px; align-items: center; }
+.swatch { width: 10px; height: 10px; border-radius: 2px; }
+.calendar { display: flex; flex-direction: column; height: 249mm;
+            border-top: 1px solid #8594a7; border-left: 1px solid #8594a7; }
+.weekday-header { display: grid; grid-template-columns: 13mm repeat(7, minmax(0, 1fr));
+                  height: 8mm; flex: 0 0 8mm; }
+.week-head { padding: 4px 2px; text-align: center; font-size: 12px;
+             font-weight: 800; background: #e9eff6;
+             border-right: 1px solid #8594a7; border-bottom: 1px solid #8594a7; }
+.week-head.weekend { color: #a82e38; background: #fbe9e9; }
+.week { display: grid; grid-template-columns: 13mm repeat(7, minmax(0, 1fr));
+        grid-template-rows: 5.5mm repeat(var(--tech-rows), minmax(0, 1fr));
+        flex: 1 1 0; min-height: 0; }
+.week + .week { border-top: 2px solid #6e7d90; }
+.date-head, .day-number, .day.outside { border-right: 1px solid #8594a7;
+                                       border-bottom: 1px solid #8594a7; }
+.date-head { padding: 1px 3px; font-size: 8px; font-weight: 800;
+             background: #e7edf5; text-align: center; }
+.day-number { padding: 1px 4px; font-size: 11px; font-weight: 800;
+              background: #f1f5fa; }
+.day-number.weekend { background: #fff0f0; color: #a82e38; }
+.day-count { font-size: 7px; font-weight: 400; margin-left: 4px; color: #667588; }
+.day.outside, .tech-cell.outside { background: #f3f4f6; }
+.tech-label { display: flex; align-items: center; justify-content: center;
+              background: var(--job-bg); border-left: 4px solid var(--job-border);
+              border-right: 1px solid #8594a7; border-bottom: 1px solid #a6b2c1;
+              font-size: 14px; font-weight: 900; }
+.tech-cell { min-width: 0; min-height: 0; overflow: hidden;
+             border-right: 1px solid #8594a7; border-bottom: 1px solid #a6b2c1;
+             padding: 1px 2px; }
+.tech-cell.weekend { background: #fffafa; }
+.job { display: block; min-width: 0; padding: 1px 2px; margin-bottom: 1px;
+       font-size: 7.3px; line-height: 1.08; white-space: nowrap;
+       overflow: hidden; text-overflow: ellipsis;
+       background: var(--job-bg); border-left: 2px solid var(--job-border); }
+.job .when { font-weight: 800; }
 .job .name { font-weight: 600; }
-.job .crew { color: #475569; font-size: 6px; }
-.sheet.tech-specific .job { font-size: 9.5px; line-height: 1.22; padding: 2px 3px;
-                            margin: 1px 0; }
-.sheet.tech-specific .job .crew { font-size: 8px; }
-.sheet.tech-specific .day.dense .job { font-size: 8px; }
-.sheet.tech-specific .day.very-dense .job { font-size: 7px; }
-.day.dense .job { font-size: 6px; line-height: 1.02; padding: 0 1px; }
-.day.dense .job .crew { font-size: 5.5px; }
-.day.very-dense .job { font-size: 5.4px; line-height: 1; padding: 0 1px; }
-.day.very-dense .job .crew { font-size: 5px; }
-.more { font-size: 8px; font-weight: 800; color: #a23336; padding: 2px; }
-.footer { display: flex; justify-content: space-between; font-size: 9px;
-          color: #6b7280; padding-top: 5px; }
+.job .crew { color: #4a5567; font-size: 6.2px; }
+.tech-cell.dense { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+                   align-content: start; column-gap: 2px; }
+.tech-cell.dense .job { font-size: 6.7px; line-height: 1.05; padding: 0 1px; }
+.tech-cell.very-dense { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+                        align-content: start; column-gap: 1px; }
+.tech-cell.very-dense .job { font-size: 5.8px; line-height: 1; padding: 0 1px; margin: 0; }
+.tech-cell.very-dense .job .crew { font-size: 5px; }
+.calendar.weeks-6 .job { font-size: 6.7px; padding-top: 0; padding-bottom: 0; }
+.calendar.weeks-6 .tech-cell.dense .job { font-size: 5.8px; }
+.calendar.weeks-6 .tech-cell.very-dense .job { font-size: 5.2px; }
+.footer { display: flex; justify-content: space-between; padding-top: 5px;
+          font-size: 9px; color: #64748b; }
 @page { size: A3 landscape; margin: 0; }
 @media print {
-  html, body { background: white; margin: 0; padding: 0; width: 420mm; }
+  html, body { width: 420mm; margin: 0; background: white; }
   .toolbar { display: none !important; }
-  .sheet { width: 420mm; height: 297mm; min-height: 297mm; padding: 9mm; margin: 0;
+  .sheet { width: 420mm; height: 297mm; min-height: 297mm; padding: 9mm;
            break-after: avoid; }
-  .calendar { height: 245mm; }
-  .day, .job, .week-head { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .calendar { height: 249mm; }
+  .tech-label, .tech-cell, .job, .day-number, .week-head {
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+}
+@media screen and (max-width: 1600px) {
+  .sheet { width: 100%; min-width: 960px; padding: 10px; }
+  .calendar { height: 1000px; }
+  .weekday-header, .week { grid-template-columns: 40px repeat(7, minmax(0, 1fr)); }
 }
 """
-    header = "".join(
-        f'<div class="week-head{" weekend" if i in (0, 6) else ""}">星期{WEEKDAYS[i]}</div>'
-        for i in range(7)
-    )
-    days = []
-    for index in range(total):
-        day_number = index - offset + 1
-        is_valid = 1 <= day_number <= day_count
-        is_weekend = index % 7 in (0, 6)
-        if not is_valid:
-            days.append('<div class="day outside"></div>')
-            continue
-        day_key = f"{year:04d}-{number:02d}-{day_number:02d}"
-        jobs = entries.get(day_key, [])
-        # All jobs are included in the downloadable file and print layout.
-        # Screen view uses the same content; dense days are deliberately small.
-        jobs_html = []
-        for job in jobs:
-            lead = _tech_code(job.get("師傅"))
-            assistant = _tech_code(job.get("協作師傅"))
-            crew = "＋".join(x for x in (lead, assistant) if x)
-            bg, border = TECH_COLORS.get(selected_tech or lead,
-                                         ("#edf1f5", "#526275"))
-            start = _safe(job.get("開始", ""))
-            end = _safe(job.get("結束", ""))
-            shop = _safe(job.get("店家", ""))
-            region = _safe(job.get("區域", ""))
-            title = f"{start}–{end}　{shop}　{_safe(crew)}　{region}"
-            jobs_html.append(
-                f'<div class="job" style="--tech-bg:{bg};--tech-border:{border}" title="{title}">'
-                f'<span class="when">{start}</span> '
-                f'<span class="name">{shop}</span> '
-                f'<span class="crew">[{_safe(crew)}]</span></div>'
-            )
-        count = f'<span class="count">{len(jobs)} 趟</span>' if jobs else ""
-        days.append(
-            f'<div class="day{" weekend" if is_weekend else ""}'
-            f'{" very-dense" if len(jobs) >= 23 else " dense" if len(jobs) >= 15 else ""}">'
-            f'<div class="day-number">{day_number}{count}</div>'
-            + "".join(jobs_html) + '</div>'
-        )
-    legend = "".join(
-        f'<span><i class="swatch" style="background:{TECH_COLORS[t][1]}"></i>{t} 師傅</span>'
-        for t in ([selected_tech] if selected_tech else "ABCD")
-    )
-    total_jobs = sum(len(jobs) for jobs in entries.values())
-    view_name = f"{selected_tech} 師傅專屬月曆" if selected_tech else "全體師傅合併月曆"
-    crew_note = ("包含這位師傅擔任協作人員的施工；每趟只列一次"
-                 if selected_tech else "雙人施工顯示 A＋C 等組合")
-    sheet_class = "sheet tech-specific" if selected_tech else "sheet"
     return f"""<!doctype html>
 <html lang="zh-Hant"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -199,16 +278,18 @@ body { margin: 0; color: #1c2735; background: #f1f3f7;
 <style>{styles}</style></head>
 <body>
 <div class="toolbar"><div><b>整月月曆｜{view_name}</b><br>
-<small>建議 A3 橫式列印；若每日案件多，請搭配原系統明細核對</small></div>
+<small>同一張月曆，每週 A、B、C、D 各一列；可 A3 橫式列印</small></div>
 <button class="print-btn" onclick="window.print()">列印／另存 PDF</button></div>
-<main class="{sheet_class}">
+<main class="sheet">
 <div class="heading"><div><div class="brand">耘箖環衛｜施工排班月曆</div>
 <div class="month">{year} 年 {number:02d} 月｜{view_name}</div></div>
-<div class="sub">本頁已排 {total_jobs} 趟<br>全體待排／待確認 {int(pending_count)} 項</div></div>
-<div class="legend">{legend}<span>{crew_note}</span></div>
-<div class="calendar" style="--week-rows:{week_rows}">{header}{''.join(days)}</div>
-<div class="footer"><span>依系統已儲存班表產生｜星期日～星期六</span>
-<span>建議紙張 A3・橫向・100% 比例・開啟背景圖形</span></div>
+<div class="sub">已排 {total_jobs} 趟｜待排／待確認 {int(pending_count)} 項<br>
+雙人施工在兩位師傅的列上都會顯示</div></div>
+<div class="legend">{legend}<span>日期為欄、師傅為列；每列按時間排序</span></div>
+<div class="calendar weeks-{week_rows}" style="--week-rows:{week_rows}">
+<div class="weekday-header">{header}</div>{''.join(weeks_html)}</div>
+<div class="footer"><span>依系統已儲存班表產生｜每週按師傅分列</span>
+<span>A3 橫式・100% 比例・開啟背景圖形</span></div>
 </main></body></html>"""
 
 
@@ -218,5 +299,5 @@ def calendar_filename(month, technician=None):
     else:
         key = f"{month.year:04d}-{month.month:02d}"
     selected = str(technician or "").strip().upper()
-    suffix = f"{selected}師傅" if selected in ("A", "B", "C", "D") else "全體師傅"
+    suffix = f"{selected}師傅" if selected in TECHNICIANS else "全體師傅_每人一列"
     return f"耘箖環衛_{key}_{suffix}_整月排班月曆.html"
