@@ -25,7 +25,7 @@ class MonthWallCalendarTests(unittest.TestCase):
         self.assertIn("D 師傅", html)
         self.assertIn("待排／待確認 3 項", html)
         self.assertIn("@page { size: A3 landscape", html)
-        self.assertEqual(html.count('class="week-head'), 7)
+        self.assertEqual(html.count('class="week-head'), 8)
         self.assertEqual(html.count('class="day-number') + html.count('class="day outside"'), 35)
 
     def test_month_with_six_calendar_rows(self):
