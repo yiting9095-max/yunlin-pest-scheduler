@@ -95,7 +95,7 @@ def build_advice_context(month, scheduled, pending, customers, incident_day,
 
     # Include all jobs on the affected day first, then nearby dates, then
     # the affected technician's other dates. Never imply omitted jobs are free.
-    selected = sorted(records, key=relevant_priority)[:240]
+    selected = [dict(job) for job in sorted(records, key=relevant_priority)[:240]]
     selected.sort(key=lambda job: (job["日期"], job["開始"], job["師傅"]))
     for item in selected:
         item.pop("_day", None)
