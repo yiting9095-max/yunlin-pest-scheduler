@@ -19,6 +19,12 @@ class CustomerConstraintTests(unittest.TestCase):
         self.assertEqual(effective_weekdays("週四、週五",
                                             "只能安排五六日施工"), {4})
 
+    def test_closed_day_service_is_allowed(self):
+        self.assertEqual(effective_weekdays("週二", "W2公休施工"), {1})
+        self.assertEqual(effective_weekdays("週二", "固定W2公休"), set())
+        self.assertEqual(effective_weekdays("週一、週二、週三",
+                                            "W2公休施工，週三不安排"), {0, 1})
+
     def test_exact_time_and_alternatives(self):
         starts, error = customer_start_options("15:00、15:30", "", 60)
         self.assertIsNone(error)
