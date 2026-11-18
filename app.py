@@ -1399,25 +1399,17 @@ with tab_schedule:
         metrics[2].metric("排班師傅", "A · B · C · D")
         if not pending.empty:
             st.warning(f"還有 {len(pending)} 趟待排或待確認，請展開下方待排清單。")
-        st.markdown("#### 🗓️ 依師傅查看整月月曆")
-        st.caption("選 A、B、C、D 師傅，每人各有一張完整月曆；雙人施工也會出現在協作師傅的月曆。")
-        wall_calendar_tech = st.radio(
-            "月曆顯示哪位師傅",
-            ["A", "B", "C", "D", "全部"],
-            horizontal=True,
-            key="wall_calendar_technician",
-            format_func=lambda tech: "全部師傅" if tech == "全部" else f"{tech} 師傅",
-        )
-        month_html = build_month_wall_calendar(
-            month, scheduled, len(pending), technician=wall_calendar_tech)
+        st.markdown("#### 🗓️ 整月月曆｜每位師傅一列")
+        st.caption("全部施工都在同一張月曆：星期日到星期六，每週固定 A、B、C、D 各一列；雙人施工列在兩位師傅名下。")
+        month_html = build_month_wall_calendar(month, scheduled, len(pending))
         st.download_button(
-            f"📄 下載{wall_calendar_tech if wall_calendar_tech != '全部' else '全體'}師傅整月月曆（A3 橫式）",
+            "📄 下載整月月曆（全體師傅同一張｜A3 橫式）",
             data=month_html.encode("utf-8"),
-            file_name=calendar_filename(month, wall_calendar_tech),
+            file_name=calendar_filename(month),
             mime="text/html",
-            key=f"download_wall_calendar_{month_key}_{wall_calendar_tech}",
+            key=f"download_wall_calendar_{month_key}",
         )
-        with st.expander("預覽這張整月月曆", expanded=True):
+        with st.expander("預覽整月月曆（師傅分列）", expanded=True):
             st.components.v1.html(month_html, height=870, scrolling=True)
         if not scheduled.empty:
             day_options = sorted(scheduled["日期"].dropna().astype(str).unique().tolist())
