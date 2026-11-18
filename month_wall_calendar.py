@@ -1,7 +1,8 @@
-"""One-sheet, seven-column monthly wall calendar for all technicians.
+"""One-sheet monthly wall calendar, selectable by technician.
 
-Uses the existing saved schedule; no duplicate scheduling logic or database writes.
-The downloadable standalone HTML is A3-landscape print-ready.
+A two-technician job appears in both technicians' individual calendars.
+Uses existing saved schedules; never modifies the scheduling database.
+The standalone HTML is A3-landscape print-ready.
 """
 import calendar
 from datetime import date
@@ -25,11 +26,23 @@ def _safe(value):
     return escape(str(value).strip(), quote=True)
 
 
-def _entries_by_day(df):
+def _tech_code(value):
+    """Normalize empty/missing staff labels and avoid treating NaN as a technician."""
+    if value is None or pd.isna(value):
+        return ""
+    return str(value).strip().upper()
+
+
+def _entries_by_day(df, technician=None):
     grouped = {}
     if df is None or df.empty:
         return grouped
     for _, row in df.iterrows():
+        if technician and technician != "全部":
+            lead = _tech_code(row.get("師傅"))
+            assistant = _tech_code(row.get("協作師傅"))
+            if technician not in (lead, assistant):
+                continue
         day = str(row.get("日期", ""))[:10]
         try:
             date.fromisoformat(day)
@@ -42,13 +55,22 @@ def _entries_by_day(df):
     return grouped
 
 
-def build_month_wall_calendar(month, scheduled, pending_count=0):
-    """Return self-contained UTF-8 HTML with print styles and all four technicians."""
+def build_month_wall_calendar(month, scheduled, pending_count=0, technician=None):
+    """Build a single monthly sheet for A/B/C/D, or all staff when None/全部.
+
+    A technician is counted for collaborative jobs whether listed as the
+    primary or the assisting technician. Each job appears only once per sheet.
+    """
+    if technician is not None:
+        technician = str(technician).strip().upper()
+        if technician not in ("A", "B", "C", "D", "全部"):
+            raise ValueError("師傅必須是 A、B、C、D 或全部")
+    selected_tech = technician if technician in ("A", "B", "C", "D") else None
     if isinstance(month, str):
         year, number = map(int, month[:7].split("-"))
     else:
         year, number = month.year, month.month
-    entries = _entries_by_day(scheduled)
+    entries = _entries_by_day(scheduled, selected_tech)
     first_weekday, day_count = calendar.monthrange(year, number)
     # calendar.monthrange uses Monday=0; wall calendar begins Sunday.
     offset = (first_weekday + 1) % 7
@@ -79,7 +101,7 @@ body { margin: 0; color: #1c2735; background: #f1f3f7;
 .calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
             grid-template-rows: 11mm repeat(var(--week-rows), minmax(0, 1fr));
             border-top: 1px solid #8a98a8; border-left: 1px solid #8a98a8;
-            height: 255mm; }
+            height: 245mm; }
 .week-head { background: #eaf0f7; text-align: center; padding: 7px 2px;
              border-right: 1px solid #8a98a8; border-bottom: 1px solid #8a98a8;
              font-size: 13px; font-weight: 800; }
@@ -98,6 +120,11 @@ body { margin: 0; color: #1c2735; background: #f1f3f7;
 .job .when { font-weight: 800; white-space: nowrap; }
 .job .name { font-weight: 600; }
 .job .crew { color: #475569; font-size: 6px; }
+.sheet.tech-specific .job { font-size: 9.5px; line-height: 1.22; padding: 2px 3px;
+                            margin: 1px 0; }
+.sheet.tech-specific .job .crew { font-size: 8px; }
+.sheet.tech-specific .day.dense .job { font-size: 8px; }
+.sheet.tech-specific .day.very-dense .job { font-size: 7px; }
 .day.dense .job { font-size: 6px; line-height: 1.02; padding: 0 1px; }
 .day.dense .job .crew { font-size: 5.5px; }
 .day.very-dense .job { font-size: 5.4px; line-height: 1; padding: 0 1px; }
@@ -111,7 +138,7 @@ body { margin: 0; color: #1c2735; background: #f1f3f7;
   .toolbar { display: none !important; }
   .sheet { width: 420mm; height: 297mm; min-height: 297mm; padding: 9mm; margin: 0;
            break-after: avoid; }
-  .calendar { height: 256mm; }
+  .calendar { height: 245mm; }
   .day, .job, .week-head { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 """
@@ -133,12 +160,11 @@ body { margin: 0; color: #1c2735; background: #f1f3f7;
         # Screen view uses the same content; dense days are deliberately small.
         jobs_html = []
         for job in jobs:
-            lead = str(job.get("師傅", "")).strip().upper()
-            assistant = str(job.get("協作師傅", "") or "").strip().upper()
-            if assistant in ("NAN", "NONE"):
-                assistant = ""
+            lead = _tech_code(job.get("師傅"))
+            assistant = _tech_code(job.get("協作師傅"))
             crew = "＋".join(x for x in (lead, assistant) if x)
-            bg, border = TECH_COLORS.get(lead, ("#edf1f5", "#526275"))
+            bg, border = TECH_COLORS.get(selected_tech or lead,
+                                         ("#edf1f5", "#526275"))
             start = _safe(job.get("開始", ""))
             end = _safe(job.get("結束", ""))
             shop = _safe(job.get("店家", ""))
@@ -159,32 +185,38 @@ body { margin: 0; color: #1c2735; background: #f1f3f7;
         )
     legend = "".join(
         f'<span><i class="swatch" style="background:{TECH_COLORS[t][1]}"></i>{t} 師傅</span>'
-        for t in "ABCD"
+        for t in ([selected_tech] if selected_tech else "ABCD")
     )
     total_jobs = sum(len(jobs) for jobs in entries.values())
+    view_name = f"{selected_tech} 師傅專屬月曆" if selected_tech else "全體師傅合併月曆"
+    crew_note = ("包含這位師傅擔任協作人員的施工；每趟只列一次"
+                 if selected_tech else "雙人施工顯示 A＋C 等組合")
+    sheet_class = "sheet tech-specific" if selected_tech else "sheet"
     return f"""<!doctype html>
 <html lang="zh-Hant"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>耘箖環衛 {year}年{number}月 月曆排班表</title>
+<title>耘箖環衛 {year}年{number}月 {view_name}</title>
 <style>{styles}</style></head>
 <body>
-<div class="toolbar"><div><b>整月月曆｜四位師傅同一張</b><br>
+<div class="toolbar"><div><b>整月月曆｜{view_name}</b><br>
 <small>建議 A3 橫式列印；若每日案件多，請搭配原系統明細核對</small></div>
 <button class="print-btn" onclick="window.print()">列印／另存 PDF</button></div>
-<main class="sheet">
+<main class="{sheet_class}">
 <div class="heading"><div><div class="brand">耘箖環衛｜施工排班月曆</div>
-<div class="month">{year} 年 {number:02d} 月</div></div>
-<div class="sub">四位師傅合併排班<br>已排 {total_jobs} 趟｜待排／待確認 {int(pending_count)} 項</div></div>
-<div class="legend">{legend}<span>同一施工若有兩位師傅，顯示 A＋C 等組合</span></div>
+<div class="month">{year} 年 {number:02d} 月｜{view_name}</div></div>
+<div class="sub">本頁已排 {total_jobs} 趟<br>全體待排／待確認 {int(pending_count)} 項</div></div>
+<div class="legend">{legend}<span>{crew_note}</span></div>
 <div class="calendar" style="--week-rows:{week_rows}">{header}{''.join(days)}</div>
 <div class="footer"><span>依系統已儲存班表產生｜星期日～星期六</span>
 <span>建議紙張 A3・橫向・100% 比例・開啟背景圖形</span></div>
 </main></body></html>"""
 
 
-def calendar_filename(month):
+def calendar_filename(month, technician=None):
     if isinstance(month, str):
         key = month[:7]
     else:
         key = f"{month.year:04d}-{month.month:02d}"
-    return f"耘箖環衛_{key}_整月排班月曆.html"
+    selected = str(technician or "").strip().upper()
+    suffix = f"{selected}師傅" if selected in ("A", "B", "C", "D") else "全體師傅"
+    return f"耘箖環衛_{key}_{suffix}_整月排班月曆.html"
