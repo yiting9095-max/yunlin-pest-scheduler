@@ -265,10 +265,47 @@ body { margin: 0; background: #eef1f5; color: #1d2939;
     -webkit-print-color-adjust: exact; print-color-adjust: exact;
   }
 }
-@media screen and (max-width: 1600px) {
-  .sheet { width: 100%; min-width: 960px; padding: 10px; }
-  .calendar { height: 1000px; }
-  .weekday-header, .week { grid-template-columns: 40px repeat(7, minmax(0, 1fr)); }
+/* On-screen view is intentionally larger than the A3 print layout.
+   Dense cells scroll so that every appointment remains accessible. */
+@media screen {
+  .sheet { width: 100%; min-width: 1220px; padding: 16px 20px; }
+  .brand { font-size: 18px; }
+  .month { font-size: 30px; }
+  .sub, .legend { font-size: 13px; }
+  .legend { gap: 16px; padding: 10px 0; }
+  .swatch { width: 13px; height: 13px; }
+  .calendar { height: 1600px; }
+  .weekday-header { height: 38px; flex-basis: 38px; }
+  .weekday-header, .week {
+    grid-template-columns: 58px repeat(7, minmax(0, 1fr));
+  }
+  .week { grid-template-rows: 28px repeat(var(--tech-rows), minmax(0, 1fr)); }
+  .week-head { font-size: 15px; padding: 8px 3px; }
+  .date-head { font-size: 11px; padding: 5px 2px; }
+  .day-number { font-size: 16px; padding: 3px 6px; }
+  .day-count { font-size: 10px; }
+  .tech-label { font-size: 18px; }
+  .tech-cell, .tech-cell.dense, .tech-cell.very-dense {
+    display: block;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 3px;
+  }
+  .job, .tech-cell.dense .job, .tech-cell.very-dense .job,
+  .calendar.weeks-6 .job, .calendar.weeks-6 .tech-cell.dense .job,
+  .calendar.weeks-6 .tech-cell.very-dense .job {
+    display: block;
+    font-size: 11.5px;
+    line-height: 1.25;
+    padding: 2px 3px;
+    margin-bottom: 2px;
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+  }
+  .job .crew, .tech-cell.very-dense .job .crew { font-size: 10px; }
+  .footer { font-size: 11px; }
 }
 """
     return f"""<!doctype html>
@@ -278,7 +315,7 @@ body { margin: 0; background: #eef1f5; color: #1d2939;
 <style>{styles}</style></head>
 <body>
 <div class="toolbar"><div><b>整月月曆｜{view_name}</b><br>
-<small>同一張月曆，每週 A、B、C、D 各一列；可 A3 橫式列印</small></div>
+<small>放大檢視每週 A、B、C、D 各列；工作較多時可在格內上下捲動。列印仍使用 A3 橫式。</small></div>
 <button class="print-btn" onclick="window.print()">列印／另存 PDF</button></div>
 <main class="sheet">
 <div class="heading"><div><div class="brand">耘箖環衛｜施工排班月曆</div>
