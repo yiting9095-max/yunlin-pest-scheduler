@@ -1,17 +1,37 @@
-"""Company-wide excluded dates for the scheduling system.
+"""Company holidays: 2027 DGPA calendar; update annually."""
 
-Only confirmed holidays are configured. Other Taiwanese holidays, such as
-Lunar New Year, are not assumed to follow a fixed Gregorian date.
-"""
+HOLIDAYS = {
+    "2027-01-01": "元旦",
+    "2027-02-04": "小年夜",
+    "2027-02-05": "除夕",
+    "2027-02-06": "春節",
+    "2027-02-07": "春節",
+    "2027-02-08": "春節",
+    "2027-02-09": "春節補假",
+    "2027-02-10": "春節補假",
+    "2027-02-28": "和平紀念日",
+    "2027-03-01": "和平紀念日補假",
+    "2027-04-04": "兒童節",
+    "2027-04-05": "清明節",
+    "2027-04-06": "兒童節補假",
+    "2027-04-30": "勞動節補假",
+    "2027-05-01": "勞動節",
+    "2027-06-09": "端午節",
+    "2027-09-15": "中秋節",
+    "2027-09-28": "教師節",
+    "2027-10-10": "國慶日",
+    "2027-10-11": "國慶日補假",
+    "2027-10-25": "臺灣光復節",
+    "2027-12-24": "行憲紀念日補假",
+    "2027-12-25": "行憲紀念日",
+    "2027-12-31": "元旦補假",
+    "2026-12-25": "行憲紀念日",
+}
 
 
 def holiday_name(day):
-    """Return the holiday name for a date, or None."""
-    if day.month == 1 and day.day == 1:
-        return "元旦"
-    return None
+    return HOLIDAYS.get(day.isoformat()) or ("元旦" if (day.month, day.day) == (1, 1) else None)
 
 
 def is_nonworking_day(day):
-    """Exclude weekends and configured public holidays."""
     return day.weekday() >= 5 or holiday_name(day) is not None
