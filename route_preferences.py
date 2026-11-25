@@ -119,6 +119,34 @@ def area_relation(left, right):
     return 2
 
 
+def route_backtracks(appointments):
+    """Count repeated township and known county blocks."""
+    groups = {
+        "嘉義": "民雄 大林 溪口 新港 六腳 東石 朴子 太保 水上 鹿草 義竹 布袋 中埔 竹崎 番路 梅山 大埔 阿里山 嘉義市 嘉義 嘉義縣",
+        "雲林": "斗六 斗南 虎尾 土庫 褒忠 元長 大埤 古坑 林內 莿桐 西螺 二崙 崙背 麥寮 台西 東勢 四湖 口湖 北港 水林 雲林 雲林縣",
+    }
+    county = {a: c for c, names in groups.items() for a in names.split()}
+    areas = [normalized_area(x.get("area", "")) for x in
+             sorted(appointments, key=lambda x: int(x["begin"]))]
+    def repeats(values):
+        seen, last, count = set(), None, 0
+        for value in values:
+            if not value:
+                continue
+            if value != last:
+                count += int(value in seen)
+                seen.add(value)
+                last = value
+        return count
+    return repeats([county.get(a, "") for a in areas]), repeats(areas)
+
+
+def added_backtracks(area, appointments, begin):
+    before = route_backtracks(appointments)
+    after = route_backtracks(appointments + [{"area": area, "begin": begin}])
+    return tuple(max(0, a-b) for a,b in zip(after,before))
+
+
 def route_fit(area, appointments, begin, finish):
     """Rank a feasible placement for route clustering; lower is preferred.
 
