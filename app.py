@@ -13,7 +13,7 @@ from team_rules import required_staff
 from customer_constraints import effective_weekdays, customer_start_options
 from month_wall_calendar import build_month_wall_calendar, calendar_filename
 from schedule_ai_advisor import build_advice_context, request_schedule_advice
-from route_preferences import (normalized_area, area_relation, route_fit,
+from route_preferences import (normalized_area, area_relation, route_fit, added_backtracks,
                                route_day_preference, fixed_route_weekday,
                                route_guidance_rows)
 from cross_month import (continuous_months, month_distance, cross_month_info,
@@ -598,8 +598,11 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
                         route_fit(job["area"], occupied[(d, tech)], begin, finish)
                         for tech in team
                     ]
+                    backtracks = [added_backtracks(job["area"], occupied[(d, tech)], begin) for tech in team]
                     score = (
                         0 if finish <= 1020 else 1,
+                        sum(r[0] for r in backtracks),
+                        sum(r[1] for r in backtracks),
                         route_day_preference(job["area"], d, job["name"]),
                         max(r[0] for r in route_scores),
                         sum(r[0] for r in route_scores),
