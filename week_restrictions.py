@@ -11,6 +11,8 @@ Casual mentions of past visits do not constrain scheduling.
 import calendar
 import re
 import unicodedata
+from datetime import date
+from holidays import is_nonworking_day
 
 _CHINESE = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6}
 _NUMBER = r"(?:\d+|[一二三四五六])"
@@ -151,7 +153,10 @@ def first_week_has_weekday(month):
     The first week begins on month day 1 and ends on its first Sunday.
     A Saturday or Sunday start means that week has no schedulable weekday.
     """
-    return calendar.monthrange(month.year, month.month)[0] < 5
+    first_weekday, last_day = calendar.monthrange(month.year, month.month)
+    first_sunday = min(last_day, 7 - first_weekday)
+    return any(not is_nonworking_day(date(month.year, month.month, day))
+               for day in range(1, first_sunday + 1))
 
 
 def visit_week_limits(weeks, count, month):
