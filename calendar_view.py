@@ -4,6 +4,7 @@ import pandas as pd
 import streamlit as st
 from team_rules import required_staff, team_members
 from week_restrictions import week_matches, describe_weeks, week_of_month
+from holidays import holiday_name
 
 FIELDS = ["日期", "師傅", "協作師傅", "開始", "結束", "區域", "店家", "第幾次"]
 
@@ -64,6 +65,9 @@ def validate_schedule(df, days_off, travel, limit, end_minutes=1020,
         if allowed_weeks and not week_matches(allowed_weeks, day):
             weeks_text = describe_weeks(allowed_weeks)
             issues.append(f"第 {i+1} 列：{r.get('店家', '')} 備註限定 {weeks_text}，不可排在 {day:%m/%d}")
+        public_holiday = holiday_name(day)
+        if public_holiday:
+            issues.append(f"第 {i+1} 列：{day.isoformat()} 為國定假日（{public_holiday}），不可排班")
         members = team_members(r)
         raw_assistant = str(r.get("協作師傅", "") or "").strip().upper()
         if (not members or any(t not in "ABCD" or len(t) != 1 for t in members)

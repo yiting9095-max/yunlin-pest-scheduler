@@ -10,6 +10,7 @@ from datetime import date
 from html import escape
 
 import pandas as pd
+from holidays import holiday_name
 
 
 WEEKDAYS = ("日", "一", "二", "三", "四", "五", "六")
@@ -145,9 +146,10 @@ def build_month_wall_calendar(month, scheduled, pending_count=0, technician=None
             day_key = f"{year:04d}-{number:02d}-{day_number:02d}" if valid else None
             dates.append(day_key)
             if valid:
+                holiday = holiday_name(date.fromisoformat(day_key))
                 date_headers.append(
-                    f'<div class="day-number{" weekend" if weekday in (0, 6) else ""}">'
-                    f'{day_number}<span class="day-count">'
+                    f'<div class="day-number{" weekend" if weekday in (0, 6) or holiday else ""}">'
+                    f'{day_number} {_safe(holiday)}<span class="day-count">'
                     f'{len(entries.get(day_key, []))} 趟</span></div>'
                 )
             else:
@@ -167,7 +169,7 @@ def build_month_wall_calendar(month, scheduled, pending_count=0, technician=None
                 jobs = _jobs_for_technician(entries.get(day_key, []), technician_name)
                 density = " very-dense" if len(jobs) >= 9 else (
                     " dense" if len(jobs) >= 5 else "")
-                weekend = " weekend" if weekday in (0, 6) else ""
+                weekend = " weekend" if weekday in (0, 6) or holiday_name(date.fromisoformat(day_key)) else ""
                 rows_html.append(
                     f'<div class="tech-cell{density}{weekend}" '
                     f'data-day="{day_key}" data-tech="{_safe(technician_name)}">'
