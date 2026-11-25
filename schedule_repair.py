@@ -4,6 +4,7 @@ Never evicts an existing appointment unless that appointment can be rebooked
 inside its original constraints. A failed attempt restores the exact state.
 """
 from week_restrictions import week_allowed, month_last_week
+from route_preferences import added_backtracks
 
 
 def _gap(area_a, area_b, travel, area_relation):
@@ -32,6 +33,8 @@ def _fits(job, day, tech, begin, appointments, days_off, travel, limit,
             or begin < job.get("open_from", 480)
             or finish > min(end_minutes, job.get("open_until", end_minutes))
             or (job["pref"] is not None and begin != job["pref"])):
+        return False
+    if any(added_backtracks(job["area"], appointments, begin)):
         return False
     for other in appointments:
         if other["job"]["name"] == job["name"]:
