@@ -210,7 +210,7 @@ with st.expander("⚙️ 排班設定（平常不用調整）", expanded=False):
         buffer = st.number_input("兩案間交通緩衝（分鐘）", min_value=0, max_value=180, value=30, step=5)
     with settings_right:
         max_jobs = st.number_input("每位師傅每日最多案數", min_value=1, max_value=10, value=10)
-    st.caption("元旦（每年 1/1）會自動排除；其他師傅休假日請以 YYYY-MM-DD 填寫，多個日期用逗號分隔。")
+    st.caption("2027 年國定假日及補假會自動排除（其他年度須更新假日資料）；其他師傅休假日請以 YYYY-MM-DD 填寫，多個日期用逗號分隔。")
     leave = {}
     cols = st.columns(4)
     for i, tech in enumerate("ABCD"):
@@ -1100,7 +1100,7 @@ with tab_generate:
     st.subheader("重新排班")
     st.caption("預設使用永久客戶資料庫；需要調整下班時間或休假時，請開啟上方「排班設定」。重新排班會覆蓋該月原班表。")
     with st.expander("查看完整排班規則", expanded=False):
-        st.write(f"週一至週五（排除每年 1/1 元旦）08:00 開始，優先 17:00 前完工；必要時可延長至 {end_of_day:%H:%M}。11:00–14:30 保留至少 30 分鐘午休。")
+        st.write(f"週一至週五（排除已設定的國定假日及補假）08:00 開始，優先 17:00 前完工；必要時可延長至 {end_of_day:%H:%M}。11:00–14:30 保留至少 30 分鐘午休。")
         st.write("同區域優先，依指定配線表優先集中同日、同半天；員林優先週一，北港鬥牛牛排館固定週二。路線為偏好，不會覆蓋客戶施工時段、休假、週次或人力限制。")
         st.dataframe(pd.DataFrame(route_guidance_rows()), hide_index=True, use_container_width=True)
         st.caption("大埤、小東／新光、竹山＋信義等先作候選；憶滿樓、湖山水庫、永光、古坑休息站、麥寮橋頭／後安、四湖百鴻、口湖三井仍須核對門牌及車程。")
