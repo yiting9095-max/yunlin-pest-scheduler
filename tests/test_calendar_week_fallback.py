@@ -32,18 +32,18 @@ class ManualPairValidationTests(unittest.TestCase):
         )
 
     def test_original_week_one_three_accepted(self):
-        self.assertEqual(self.issues("2027-01-01", "2027-01-11"), [])
+        self.assertEqual(self.issues("2027-02-01", "2027-02-15"), [])
 
     def test_shifted_week_two_four_accepted(self):
-        self.assertEqual(self.issues("2027-01-04", "2027-01-18"), [])
+        self.assertEqual(self.issues("2027-02-11", "2027-02-22"), [])
 
     def test_mixed_week_one_four_rejected(self):
         self.assertTrue(any("不能只順延其中一趟" in issue
-                            for issue in self.issues("2027-01-01", "2027-01-18")))
+                            for issue in self.issues("2027-02-01", "2027-02-22")))
 
     def test_mixed_week_two_three_rejected(self):
         self.assertTrue(any("不能只順延其中一趟" in issue
-                            for issue in self.issues("2027-01-04", "2027-01-11")))
+                            for issue in self.issues("2027-02-11", "2027-02-15")))
 
 
 if __name__ == "__main__":
