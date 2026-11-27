@@ -3,6 +3,8 @@ from datetime import date, timedelta, datetime
 import pandas as pd
 import streamlit as st
 from team_rules import required_staff, team_members
+from company_holidays import is_workday
+from route_preferences import route_backtracks, area_relation
 from week_restrictions import week_matches, describe_weeks, week_of_month
 
 FIELDS = ["日期", "師傅", "協作師傅", "開始", "結束", "區域", "店家", "第幾次"]
@@ -79,8 +81,8 @@ def validate_schedule(df, days_off, travel, limit, end_minutes=1020,
             issues.append(f"第 {i+1} 列：工時超出 08:00–{end_label}")
             continue
         for tech in members:
-            if day.weekday() >= 5 or day.isoformat() in days_off.get(tech, set()):
-                issues.append(f"第 {i+1} 列：{tech} 師傅休假或週末")
+            if not is_workday(day) or day.isoformat() in days_off.get(tech, set()):
+                issues.append(f"第 {i+1} 列：{tech} 師傅休假、週末、國定假日或未核對年度")
             expanded.append({"日期": day.isoformat(), "師傅": tech,
                              "開始": r["開始"], "結束": r["結束"],
                              "區域": r["區域"], "店家": r["店家"]})
@@ -90,16 +92,16 @@ def validate_schedule(df, days_off, travel, limit, end_minutes=1020,
     for (day, tech), g in occupied.groupby(["日期", "師傅"], dropna=False):
         if len(g) > limit:
             issues.append(f"{day} {tech}：超過每日 {limit} 案")
-        if g["區域"].nunique() > 1:
-            issues.append(f"{day} {tech}：跨區域施工，請檢查交通")
+        if any(route_backtracks([{"area": r["區域"], "begin": _minutes(r["開始"])} for _, r in g.iterrows()])):
+            issues.append(f"{day} {tech}：跨區折返，請重新安排")
         appointments = sorted(
-            [(_minutes(r["開始"]), _minutes(r["結束"]), r["店家"])
+            [(_minutes(r["開始"]), _minutes(r["結束"]), r["店家"], r["區域"])
              for _, r in g.iterrows()]
         )
         for prev, nxt in zip(appointments, appointments[1:]):
             # 松川精密各樓層／餐廳屬同廠區，預留 5 分鐘移動。
             buffer = 5 if (str(prev[2]).startswith("松川精密") and
-                           str(nxt[2]).startswith("松川精密")) else travel
+                           str(nxt[2]).startswith("松川精密")) else max(travel, {0: 0, 1: 45, 2: 90}[area_relation(prev[3], nxt[3])])
             if nxt[0] < prev[1] + buffer:
                 issues.append(f"{day} {tech}：{prev[2]} → {nxt[2]} 時段重疊或交通緩衝不足")
     return issues
