@@ -330,6 +330,37 @@ def frequency(value):
 # 區域名稱、優先配線與保守交通級距集中於 route_preferences.py。
 # 此處保留 area_relation 匯入，讓主排班及補排使用相同規則。
 
+def address_route_key(value):
+    """Street-level clustering only; not a measured driving distance."""
+    import re
+    raw = str(value or "").strip().replace("臺", "台")
+    raw = re.sub(r"\s+", "", raw)
+    match = re.search(r"^(.+?(?:路|街|大道)(?:[一二三四五六七八九十0-9]+段)?)", raw)
+    if not match:
+        match = re.search(r"^(.+?(?:村|里))", raw)
+    if not match:
+        return "", None
+    key = match.group(1)
+    number = re.search(r"(\d+)號", raw[len(key):])
+    return key, int(number.group(1)) if number else None
+
+
+def address_route_score(job, appointments, begin):
+    key, number = job.get("address_key", ("", None))
+    if not key or not appointments:
+        return (1, 0)
+    ordered = sorted(appointments, key=lambda x: x["begin"])
+    before = [x for x in ordered if x["begin"] <= begin]
+    after = [x for x in ordered if x["begin"] > begin]
+    neighbors = before[-1:] + after[:1]
+    matches = []
+    for item in neighbors:
+        other, other_number = item.get("job", {}).get("address_key", ("", None))
+        if other == key:
+            matches.append(abs(number - other_number) if number is not None and other_number is not None else 0)
+    return (0, min(matches)) if matches else (1, 0)
+
+
 def allocate(df, start, travel, limit, days_off, end_minutes=1140):
     """每日低工時優先補足；同區域優先，跨區保守緩衝，保留午休。"""
     end = monthrange(start.year, start.month)[1]
@@ -445,6 +476,7 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1140):
                 latest = end if visit == count - 1 else (visit + 1) * (end // count) + 5
             jobs.append({
                 "name": name, "area": area, "duration": duration,
+                "address_key": address_route_key(row.get("完整地址", "") or row.get("地址", "")),
                 "pref": pref, "open_from": open_from, "open_until": open_until,
                 "start_options": start_options,
                 "permitted": permitted, "techs": techs, "min_staff": min_staff,
@@ -606,6 +638,8 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1140):
                         route_day_preference(job["area"], d, job["name"]),
                         max(r[0] for r in route_scores),
                         sum(r[0] for r in route_scores),
+                        sum(address_route_score(job, occupied[(d, tech)], begin)[0] for tech in team),
+                        sum(address_route_score(job, occupied[(d, tech)], begin)[1] for tech in team),
                         sum(r[1] for r in route_scores),
                         sum(r[2] for r in route_scores),
                         0 if min(workloads) < 240 else 1,
@@ -1103,7 +1137,7 @@ with tab_generate:
     st.caption("預設使用永久客戶資料庫；需要調整下班時間或休假時，請開啟上方「排班設定」。重新排班會覆蓋該月原班表。")
     with st.expander("查看完整排班規則", expanded=False):
         st.write(f"週一至週五 08:00 開始，優先 17:00 前完工；以完成案件為優先，必要時可延長至 {day_end_minutes//60:02d}:{day_end_minutes%60:02d}。11:00–14:30 保留至少 30 分鐘午休。")
-        st.write("同區域優先，依指定配線表優先集中同日、同半天；員林優先週一，北港鬥牛牛排館固定週二。路線為偏好，不會覆蓋客戶施工時段、休假、週次或人力限制。")
+        st.write("同區域優先，依指定配線表優先集中同日、同半天；員林優先週一，北港鬥牛牛排館固定週二。路線為偏好，並依完整地址的街道及門牌接近程度優先集中；未取得實際車程時保留原交通緩衝，不會覆蓋客戶施工時段、休假、週次或人力限制。")
         st.dataframe(pd.DataFrame(route_guidance_rows()), hide_index=True, use_container_width=True)
         st.caption("大埤、小東／新光、竹山＋信義等先作候選；憶滿樓、湖山水庫、永光、古坑休息站、麥寮橋頭／後安、四湖百鴻、口湖三井仍須核對門牌及車程。")
         st.write("鄰近區域暫留至少 45 分鐘、其他跨區至少 90 分鐘。交通緩衝僅為估算，正式派工請核對實際地址；未排入案件列入待排。")
