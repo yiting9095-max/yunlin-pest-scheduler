@@ -414,6 +414,8 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1140):
             continue
         area = str(row.get("區域", "")).strip()
         weeks, week_error = parse_limited_weeks(row.get("特殊限制／備註", ""))
+        if count == 2 and not weeks and not week_error:
+            weeks = {1, 3}
         if week_error:
             pending.append({"店家": name, "原因": "限定週次備註有誤", "建議處理": week_error})
             continue
@@ -1545,6 +1547,8 @@ with tab_schedule:
         for record in saved_customers:
             details = record.get("details") or {}
             weeks, week_error = parse_limited_weeks(details.get("特殊限制／備註", ""))
+            if frequency(details.get("施工頻率", "")) == 2 and not weeks and not week_error:
+                weeks = {1, 3}
             if weeks and not week_error:
                 customer_name = str(details.get("客戶／案場") or record["customer_key"]).strip()
                 week_limits[customer_name] = weeks
