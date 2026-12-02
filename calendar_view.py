@@ -105,7 +105,7 @@ def validate_schedule(df, days_off, travel, limit, end_minutes=1020,
     return issues
 
 def show_calendar(df, days_off, travel, limit, end_minutes=1020,
-                  week_limits=None, paired_week_limits=None):
+                  week_limits=None, paired_week_limits=None, read_only=False):
     st.subheader("每週排班行事曆")
     if df.empty:
         st.info("目前沒有已排工作")
@@ -142,6 +142,8 @@ def show_calendar(df, days_off, travel, limit, end_minutes=1020,
                 st.caption("本週無排程")
             else:
                 st.dataframe(subset.sort_values(["日期", "開始"]), use_container_width=True, hide_index=True)
+    if read_only:
+        return df, []
     st.subheader("手動修改排班")
     st.caption("可修改日期、師傅、協作師傅、開始／結束時間；雙人案件兩位師傅須同時有空檔，不能刪除協作人員。")
     editable = df.copy()
