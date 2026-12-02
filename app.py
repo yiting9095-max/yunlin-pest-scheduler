@@ -5,7 +5,7 @@ import os
 from itertools import combinations
 import pandas as pd
 import streamlit as st
-from calendar_view import show_calendar
+from calendar_view import validate_schedule, show_calendar
 from schedule_store import configured, load_month, save_month, list_months, load_customers, upsert_customers
 from schedule_repair import rescue_pending, pending_reason
 from schedule_fallback import shift_unplaced_pairs
@@ -1503,6 +1503,29 @@ with tab_schedule:
         with st.expander("🔎 放大預覽整月月曆（師傅分列）", expanded=True):
             st.caption("已放大字體與每日格子；案件較多時，可在該師傅的日期格內上下捲動。")
             st.components.v1.html(month_html, height=1510, scrolling=True)
+        week_limits = {}
+        paired_week_limits = {}
+        for record in saved_customers:
+            details = record.get("details") or {}
+            weeks, week_error = parse_limited_weeks(details.get("特殊限制／備註", ""))
+            if weeks and not week_error:
+                customer_name = str(details.get("客戶／案場") or record["customer_key"]).strip()
+                week_limits[customer_name] = weeks
+                visits = frequency(details.get("施工頻率", ""))
+                if visits > 1:
+                    base = visit_week_limits(weeks, visits, month)
+                    alternate = shifted_visit_week_limits(weeks, visits, month)
+                    for visit_num, allowed_weeks in enumerate(base, start=1):
+                        if alternate:
+                            # Each visit can use its original or shifted
+                            # week, but the two visits must move together.
+                            allowed_weeks = allowed_weeks | alternate[visit_num - 1]
+                        week_limits[(customer_name, visit_num)] = allowed_weeks
+                    if alternate:
+                        paired_week_limits[customer_name] = {(1, 3), (2, 4)}
+        if st.session_state.get("unified_saved_month") == month_key:
+            st.success("班表修改已儲存")
+            del st.session_state["unified_saved_month"]
         # Combine the quick daily lookup and full-month list in one place.
         # The underlying scheduled records remain unchanged.
         if not scheduled.empty:
@@ -1518,6 +1541,10 @@ with tab_schedule:
                     "查看師傅", ["全部", "A", "B", "C", "D"],
                     key="simple_schedule_tech",
                 )
+            scheduled = scheduled.reset_index(drop=True).copy()
+            if "協作師傅" not in scheduled.columns:
+                scheduled["協作師傅"] = ""
+            scheduled["協作師傅"] = scheduled["協作師傅"].fillna("")
             visible = scheduled if selected_day == "整月" else scheduled[
                 scheduled["日期"].astype(str) == selected_day
             ]
@@ -1537,7 +1564,47 @@ with tab_schedule:
                 # rather than hiding details when a day/technician is selected.
                 sort_cols = [c for c in ["日期", "開始"] if c in visible.columns]
                 display = visible.sort_values(sort_cols) if sort_cols else visible
-                st.dataframe(display, use_container_width=True, hide_index=True)
+                edit_mode = st.checkbox("編輯目前顯示的班表", key=f"edit_schedule_{month_key}")
+                if not edit_mode:
+                    st.dataframe(display, use_container_width=True, hide_index=True)
+                else:
+                    editable_cols = ["日期", "師傅", "協作師傅", "開始", "結束"]
+                    import hashlib
+                    revision = hashlib.sha256(scheduled.to_json(force_ascii=False).encode("utf-8")).hexdigest()[:16]
+                    editor_key = f"unified_editor_{month_key}_{selected_day}_{selected_tech}_{revision}"
+                    with st.form(editor_key + "_form"):
+                        edited = st.data_editor(
+                            display.copy(), num_rows="fixed", use_container_width=True,
+                            hide_index=True, key=editor_key,
+                            disabled=[c for c in display.columns if c not in editable_cols],
+                        )
+                        submit = st.form_submit_button("檢查並儲存修改", type="primary")
+                    if submit:
+                        candidate = scheduled.copy()
+                        for c in editable_cols:
+                            candidate.loc[display.index, c] = edited[c].to_numpy()
+                        invalid_month = ~candidate["日期"].astype(str).str.fullmatch(
+                            f"{month:%Y-%m}-[0-9]{{2}}", na=False
+                        )
+                        issues = validate_schedule(candidate, leave, buffer, max_jobs,
+                                                   day_end_minutes, week_limits, paired_week_limits)
+                        if invalid_month.any():
+                            issues.insert(0, "施工日期必須在目前班表月份內。")
+                        if issues:
+                            st.error(f"發現 {len(issues)} 項排班衝突，未儲存修改。")
+                            for issue in issues[:50]:
+                                st.write("• " + issue)
+                        elif not configured():
+                            st.warning("尚未設定資料庫，修改無法永久保存。")
+                        else:
+                            try:
+                                save_month(month_key, candidate, pending)
+                                st.session_state["schedule_result"] = (candidate.copy(), pending)
+                                st.session_state["unified_saved_month"] = month_key
+                                st.rerun()
+                            except Exception as exc:
+                                st.error(f"儲存失敗：{exc}")
+                    st.caption("儲存前會檢查整月班表（含未顯示的案件）；切換篩選前請先儲存。")
             st.caption("選擇日期或師傅快速篩選；日期選「整月」、師傅選「全部」即可查看完整班表。")
         else:
             st.info("目前沒有已排工作的班表。")
@@ -1552,40 +1619,7 @@ with tab_schedule:
             pending.to_excel(writer, sheet_name="待排清單", index=False)
         st.download_button("下載試排 Excel", output.getvalue(), "排班試排.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
-        with st.expander("週曆與手動調整（進階功能）", expanded=False):
-            week_limits = {}
-            paired_week_limits = {}
-            for record in saved_customers:
-                details = record.get("details") or {}
-                weeks, week_error = parse_limited_weeks(details.get("特殊限制／備註", ""))
-                if weeks and not week_error:
-                    customer_name = str(details.get("客戶／案場") or record["customer_key"]).strip()
-                    week_limits[customer_name] = weeks
-                    visits = frequency(details.get("施工頻率", ""))
-                    if visits > 1:
-                        base = visit_week_limits(weeks, visits, month)
-                        alternate = shifted_visit_week_limits(weeks, visits, month)
-                        for visit_num, allowed_weeks in enumerate(base, start=1):
-                            if alternate:
-                                # Each visit can use its original or shifted
-                                # week, but the two visits must move together.
-                                allowed_weeks = allowed_weeks | alternate[visit_num - 1]
-                            week_limits[(customer_name, visit_num)] = allowed_weeks
-                        if alternate:
-                            paired_week_limits[customer_name] = {(1, 3), (2, 4)}
-            edited, issues = show_calendar(
-                scheduled, leave, buffer, max_jobs, day_end_minutes,
-                week_limits=week_limits, paired_week_limits=paired_week_limits
-            )
-            if not issues and not edited.fillna("").reset_index(drop=True).equals(
-                    scheduled.reindex(columns=edited.columns).fillna("").reset_index(drop=True)):
-                if configured():
-                    try:
-                        save_month(month_key, edited, pending)
-                        st.session_state["schedule_result"] = (edited.copy(), pending)
-                        st.success("手動調整已自動儲存")
-                        st.rerun()
-                    except Exception as exc:
-                        st.error(f"自動儲存失敗：{exc}")
-                else:
-                    st.warning("尚未設定資料庫，修改無法永久保存。")
+        with st.expander("週曆檢視（進階功能）", expanded=False):
+            show_calendar(scheduled, leave, buffer, max_jobs, day_end_minutes,
+                          week_limits=week_limits, paired_week_limits=paired_week_limits,
+                          read_only=True)
