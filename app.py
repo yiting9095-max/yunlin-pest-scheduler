@@ -1503,31 +1503,44 @@ with tab_schedule:
         with st.expander("🔎 放大預覽整月月曆（師傅分列）", expanded=True):
             st.caption("已放大字體與每日格子；案件較多時，可在該師傅的日期格內上下捲動。")
             st.components.v1.html(month_html, height=1510, scrolling=True)
+        # Combine the quick daily lookup and full-month list in one place.
+        # The underlying scheduled records remain unchanged.
         if not scheduled.empty:
             day_options = sorted(scheduled["日期"].dropna().astype(str).unique().tolist())
             filter_day, filter_tech = st.columns([2, 1])
             with filter_day:
-                selected_day = st.selectbox("查看日期", day_options + ["整月"],
-                                            key="simple_schedule_day", index=0)
+                selected_day = st.selectbox(
+                    "查看日期", day_options + ["整月"],
+                    key="simple_schedule_day", index=0,
+                )
             with filter_tech:
-                selected_tech = st.selectbox("查看師傅", ["全部", "A", "B", "C", "D"],
-                                             key="simple_schedule_tech")
+                selected_tech = st.selectbox(
+                    "查看師傅", ["全部", "A", "B", "C", "D"],
+                    key="simple_schedule_tech",
+                )
             visible = scheduled if selected_day == "整月" else scheduled[
                 scheduled["日期"].astype(str) == selected_day
             ]
             if selected_tech != "全部":
-                assistants = visible["協作師傅"] if "協作師傅" in visible.columns else pd.Series("", index=visible.index)
-                visible = visible[(visible["師傅"] == selected_tech) | (assistants == selected_tech)]
-            columns = [c for c in ["開始", "結束", "店家", "區域", "師傅", "協作師傅", "日期", "第幾次"]
-                       if c in visible.columns]
+                assistants = (
+                    visible["協作師傅"] if "協作師傅" in visible.columns
+                    else pd.Series("", index=visible.index)
+                )
+                visible = visible[
+                    (visible["師傅"] == selected_tech) | (assistants == selected_tech)
+                ]
+            st.markdown(f"#### 班表明細（{len(visible)} 趟）")
             if visible.empty:
                 st.info("這個日期／師傅沒有安排工作。")
             else:
-                st.dataframe(visible.sort_values(["日期", "開始"])[columns],
-                             use_container_width=True, hide_index=True)
-            st.caption("切換日期或師傅就能快速查看；完整清單與修改功能收在下方。")
-        with st.expander(f"整月完整班表（{len(scheduled)} 趟）", expanded=False):
-            st.dataframe(scheduled, use_container_width=True, hide_index=True)
+                # Keep the same columns as the original full-month table
+                # rather than hiding details when a day/technician is selected.
+                sort_cols = [c for c in ["日期", "開始"] if c in visible.columns]
+                display = visible.sort_values(sort_cols) if sort_cols else visible
+                st.dataframe(display, use_container_width=True, hide_index=True)
+            st.caption("選擇日期或師傅快速篩選；日期選「整月」、師傅選「全部」即可查看完整班表。")
+        else:
+            st.info("目前沒有已排工作的班表。")
         with st.expander(f"待排與待確認（{len(pending)} 趟）", expanded=False):
             if pending.empty:
                 st.caption("目前沒有待排工作。")
