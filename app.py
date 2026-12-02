@@ -334,7 +334,9 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1020):
     """每日低工時優先補足；同區域優先，跨區保守緩衝，保留午休。"""
     end = monthrange(start.year, start.month)[1]
     dates = [date(start.year, start.month, d) for d in range(1, end + 1)
-             if date(start.year, start.month, d).weekday() < 5]
+             if date(start.year, start.month, d).weekday() < 5
+             and date(start.year, start.month, d) != date(2027, 1, 1)
+             and not date(2027, 2, 4) <= date(start.year, start.month, d) <= date(2027, 2, 9)]
     occupied = {(d, t): [] for d in dates for t in "ABCD"}
     scheduled, pending, unplaced = [], [], []
     jobs = []
