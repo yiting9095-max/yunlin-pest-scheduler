@@ -3,18 +3,42 @@ import json
 import math
 from urllib.request import Request, urlopen
 from urllib.parse import urlencode
+from urllib.error import HTTPError, URLError
+import socket
 from functools import lru_cache
 from customer_constraints import customer_start_options
 
 def request_json(url, key, payload=None):
     req = Request(url, data=None if payload is None else json.dumps(payload).encode(),
                   headers={"Authorization": key, "Content-Type": "application/json"})
-    with urlopen(req, timeout=25) as response:
-        return json.load(response)
+    stage = "地址定位" if "/geocode/" in url else "道路矩陣"
+    try:
+        with urlopen(req, timeout=25) as response:
+            return json.load(response)
+    except HTTPError as exc:
+        messages = {401: "金鑰未授權", 403: "金鑰或服務權限不足", 429: "呼叫頻率或額度超限", 400: "請求參數不正確", 404: "API 路徑不存在"}
+        raise ValueError(f"ORS {stage} HTTP {exc.code}：{messages.get(exc.code, '服務回應異常')}") from None
+    except (URLError, TimeoutError, socket.timeout):
+        raise ValueError(f"ORS {stage}：網路連線失敗或逾時") from None
+    except (ValueError, TypeError):
+        raise ValueError(f"ORS {stage}：回應格式異常") from None
+
+def test_connection(key):
+    if not key.strip():
+        raise ValueError("尚未設定 ORS_API_KEY")
+    query = urlencode({"text": "Taipei", "boundary.country": "TWN", "size": 1})
+    geo = request_json("https://api.openrouteservice.org/geocode/search?" + query, key)
+    if not geo.get("features"):
+        raise ValueError("ORS 地址定位測試未取得結果")
+    matrix = request_json("https://api.openrouteservice.org/v2/matrix/driving-car", key,
+                          {"locations": [[121.517,25.047],[121.525,25.041]], "metrics": ["duration"]})
+    if matrix.get("durations", [[None,None]])[0][1] is None:
+        raise ValueError("ORS 道路矩陣測試未取得車程")
+    return True
 
 @lru_cache(maxsize=2048)
 def locate(key, address):
-    query = urlencode({"api_key": key, "text": address, "boundary.country": "TWN", "size": 3})
+    query = urlencode({"text": address, "boundary.country": "TWN", "size": 3})
     data = request_json("https://api.openrouteservice.org/geocode/search?" + query, key)
     features = data.get("features", [])
     if not features:
