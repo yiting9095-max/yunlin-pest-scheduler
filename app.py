@@ -345,6 +345,21 @@ def address_route_key(value):
     return key, int(number.group(1)) if number else None
 
 
+def same_site_gap(job, appointments, begin, finish):
+    """Prefer consecutive tasks at the exact same recorded address, without relaxing constraints."""
+    address = job.get("full_address", "")
+    if not address or not appointments:
+        return (1, 0)
+    ordered = sorted(appointments, key=lambda x: x["begin"])
+    before = [x for x in ordered if x["finish"] <= begin]
+    after = [x for x in ordered if x["begin"] >= finish]
+    gaps = [begin - x["finish"] for x in before[-1:]
+            if x.get("job", {}).get("full_address") == address]
+    gaps += [x["begin"] - finish for x in after[:1]
+             if x.get("job", {}).get("full_address") == address]
+    return (0, min(gaps)) if gaps else (1, 0)
+
+
 def address_route_score(job, appointments, begin):
     key, number = job.get("address_key", ("", None))
     if not key or not appointments:
@@ -478,6 +493,7 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1140):
                 latest = end if visit == count - 1 else (visit + 1) * (end // count) + 5
             jobs.append({
                 "name": name, "area": area, "duration": duration,
+                "full_address": "".join(str(row.get("完整地址", "") or row.get("地址", "") or "").replace("臺", "台").split()) if str(row.get("完整地址", "") or row.get("地址", "") or "").strip().lower() not in ("nan", "none", "") else "",
                 "address_key": address_route_key(row.get("完整地址", "") or row.get("地址", "")),
                 "pref": pref, "open_from": open_from, "open_until": open_until,
                 "start_options": start_options,
@@ -638,6 +654,8 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1140):
                         sum(1 for tech in team if finish > 1020 and not any(x['finish'] > 1020 for x in occupied[(d, tech)])),
                         max(0, finish - 1020),
                         route_day_preference(job["area"], d, job["name"]),
+                        sum(same_site_gap(job, occupied[(d, tech)], begin, finish)[0] for tech in team),
+                        sum(same_site_gap(job, occupied[(d, tech)], begin, finish)[1] for tech in team),
                         max(r[0] for r in route_scores),
                         sum(r[0] for r in route_scores),
                         sum(address_route_score(job, occupied[(d, tech)], begin)[0] for tech in team),
