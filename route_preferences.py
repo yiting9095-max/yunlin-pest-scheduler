@@ -26,6 +26,17 @@ TENTATIVE_PAIRS = (
     ("竹山", "信義"),
 )
 
+# December manual-schedule summary: soft clustering only, not verified drive times.
+DECEMBER_PREFERRED_PAIRS = (
+    ("斗六", "莿桐"), ("古坑", "莿桐"),
+    ("麥寮", "崙背"), ("麥寮", "褒忠"), ("崙背", "褒忠"),
+    ("四湖", "北港"), ("口湖", "北港"),
+    ("民雄", "梅山"), ("大林", "梅山"),
+    ("太保", "鹿草"), ("朴子", "鹿草"), ("鹿草", "水上"),
+    ("太保", "水上"), ("員林", "秀水"),
+)
+DECEMBER_SET = {frozenset(pair) for pair in DECEMBER_PREFERRED_PAIRS}
+
 CONFIRMED_SET = {frozenset(pair) for pair in CONFIRMED_PAIRS}
 TENTATIVE_SET = {frozenset(pair) for pair in TENTATIVE_PAIRS}
 # Preserve existing 45-minute legacy assumptions for already-saved jobs.
@@ -97,7 +108,7 @@ def route_pair_rank(left, right):
     pair = frozenset((a, b))
     if pair in CONFIRMED_SET:
         return 1
-    if pair in TENTATIVE_SET:
+    if pair in TENTATIVE_SET or pair in DECEMBER_SET:
         return 2
     return 4
 
@@ -154,6 +165,11 @@ def route_fit(area, appointments, begin, finish):
     transitions = sum(
         a != b for (_, a), (_, b) in zip(ordered, ordered[1:])
     )
+    # Prefer proximity to immediate route neighbors, not just any job that day.
+    pos = next(i for i, item in enumerate(ordered) if item == (int(begin), normalized_area(area)))
+    neighbors = ordered[max(0, pos - 1):pos] + ordered[pos + 1:pos + 2]
+    if neighbors:
+        rank = max(route_pair_rank(area, other) for _, other in neighbors)
     return rank, halfday_penalty, transitions
 
 
