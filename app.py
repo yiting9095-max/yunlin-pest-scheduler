@@ -999,6 +999,7 @@ with tab_customers:
                             "施工頻率": freq,
                             "預估工時(分鐘)": str(duration),
                             "建議施工時間": time_preference.strip(),
+                            "_手動施工時間": True,
                             "最低派工人數": str(crew),
                             "地址": address.strip(),
                             "防治項目": service.strip(),
@@ -1013,6 +1014,9 @@ with tab_customers:
                                 "details": details,
                                 "last_completed": last_text or None,
                             }])
+                            persisted = next((r for r in load_customers() if r["customer_key"] == (record_key or name)), None)
+                            if persisted is None or str((persisted.get("details") or {}).get("建議施工時間", "")) != time_preference.strip():
+                                raise RuntimeError("施工時間寫入後讀回驗證失敗，請重新確認。")
                             st.session_state["customer_flash"] = (
                                 f"已更新：{name}" if selected_record else f"已新增：{name}"
                             )
@@ -1289,6 +1293,11 @@ with tab_generate:
                     previous = previous_records.get(key, {})
                     details = {str(k): str(v) for k, v in customer.items()}
                     details["_首次排班月份"] = (previous.get("details") or {}).get("_首次排班月份") or month_key
+                    # Explicit manual time edits take precedence over subsequent Excel imports.
+                    previous_details = previous.get("details") or {}
+                    if previous_details.get("_手動施工時間") is True or str(previous_details.get("_手動施工時間", "")).lower() == "true":
+                        details["建議施工時間"] = previous_details.get("建議施工時間", "")
+                        details["_手動施工時間"] = True
                     # Reimporting Excel must not erase permanent crew-size requirements.
                     if not str(details.get("最低派工人數", "")).strip():
                         existing_minimum = (previous.get("details") or {}).get("最低派工人數")
