@@ -1557,12 +1557,21 @@ with tab_schedule:
                     st.rerun()
             st.caption("AI 建議不是已確認的可排空檔；正式修改前仍需核對客戶限制、交通、休假與衝突。")
         with st.expander("🚗 單日路線最佳化（ORS）", expanded=False):
-            from daily_route import preview as daily_route_preview
+            from daily_route import preview as daily_route_preview, test_connection as ors_test_connection
             st.caption("只預覽指定日期及師傅的路線，不變更日期、人員或已儲存班表。地址會傳送至 ORS；不傳店名或電話。")
             route_key = os.getenv("ORS_API_KEY", "").strip()
             if not route_key:
                 st.warning("請在 Render Environment 設定 ORS_API_KEY。")
             elif not scheduled.empty:
+                if st.button("測試 ORS API 連線", key=f"ors_test_{month_key}"):
+                    try:
+                        with st.spinner("測試地址定位及道路矩陣…"):
+                            ors_test_connection(route_key)
+                        st.success("ORS 地址定位及道路矩陣測試成功。")
+                    except ValueError as exc:
+                        st.error(str(exc))
+                    except Exception as exc:
+                        st.error("ORS 測試異常：" + type(exc).__name__)
                 route_days = sorted(scheduled["日期"].astype(str).unique())
                 route_day = st.selectbox("路線日期", route_days, key=f"route_day_{month_key}")
                 route_tech = st.selectbox("路線師傅", list("ABCD"), key=f"route_tech_{month_key}")
@@ -1580,8 +1589,8 @@ with tab_schedule:
                         st.caption("請核對定位結果及客戶限制，再使用下方既有班表編輯功能儲存。ORS 車程不含即時路況。")
                     except ValueError as exc:
                         st.warning(str(exc))
-                    except Exception:
-                        st.error("ORS 查詢失敗，請確認金鑰、免費額度及網路，原班表未變更。")
+                    except Exception as exc:
+                        st.error("路線計算異常：" + type(exc).__name__ + "；原班表未變更。")
         st.markdown("#### 🗓️ 整月月曆｜每位師傅一列")
         st.caption("全部施工都在同一張月曆：星期日到星期六，每週固定 A、B、C、D 各一列；雙人施工列在兩位師傅名下。")
         month_html = build_month_wall_calendar(month, scheduled, len(pending))
