@@ -1529,6 +1529,32 @@ with tab_schedule:
                     st.session_state[ai_history_key] = []
                     st.rerun()
             st.caption("AI 建議不是已確認的可排空檔；正式修改前仍需核對客戶限制、交通、休假與衝突。")
+        with st.expander("🚗 單日路線最佳化（ORS）", expanded=False):
+            from daily_route import preview as daily_route_preview
+            st.caption("只預覽指定日期及師傅的路線，不變更日期、人員或已儲存班表。地址會傳送至 ORS；不傳店名或電話。")
+            route_key = os.getenv("ORS_API_KEY", "").strip()
+            if not route_key:
+                st.warning("請在 Render Environment 設定 ORS_API_KEY。")
+            elif not scheduled.empty:
+                route_days = sorted(scheduled["日期"].astype(str).unique())
+                route_day = st.selectbox("路線日期", route_days, key=f"route_day_{month_key}")
+                route_tech = st.selectbox("路線師傅", list("ABCD"), key=f"route_tech_{month_key}")
+                route_rows = scheduled[scheduled["日期"].astype(str) == route_day].fillna("")
+                route_rows = route_rows[(route_rows["師傅"] == route_tech) |
+                    (route_rows.get("協作師傅", pd.Series("", index=route_rows.index)) == route_tech)]
+                if st.button("計算當日道路路線", key=f"route_run_{month_key}"):
+                    try:
+                        with st.spinner("查詢地址及道路車程…"):
+                            route_result, old_drive, new_drive = daily_route_preview(
+                                route_rows.to_dict("records"), saved_customers, route_key,
+                                buffer, day_end_minutes)
+                        st.write(f"原順序預估車程：{old_drive} 分鐘；建議順序：{new_drive} 分鐘")
+                        st.dataframe(pd.DataFrame(route_result), hide_index=True, use_container_width=True)
+                        st.caption("請核對定位結果及客戶限制，再使用下方既有班表編輯功能儲存。ORS 車程不含即時路況。")
+                    except ValueError as exc:
+                        st.warning(str(exc))
+                    except Exception:
+                        st.error("ORS 查詢失敗，請確認金鑰、免費額度及網路，原班表未變更。")
         st.markdown("#### 🗓️ 整月月曆｜每位師傅一列")
         st.caption("全部施工都在同一張月曆：星期日到星期六，每週固定 A、B、C、D 各一列；雙人施工列在兩位師傅名下。")
         month_html = build_month_wall_calendar(month, scheduled, len(pending))
