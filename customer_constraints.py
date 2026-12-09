@@ -74,24 +74,31 @@ def customer_start_options(value, note, duration, end_minutes=1140):
     Exact times and explicit alternatives are fixed. Ranges permit 15-minute
     starts. The duration and any explicit note restrictions are enforced.
     """
-    raw = str(value or "").strip()
+    raw = unicodedata.normalize("NFKC", str(value or "")).strip()
     notes = unicodedata.normalize("NFKC", str(note or ""))
     if "投藥" in raw and ("噴藥" in raw or "消毒" in raw):
         return [], "複合施工項目有不同時段，請確認本月服務"
-    # Explicit, unqualified note times override the suggested time.
-    # Conditional weekday/service notes must not become universal hours.
-    if not re.search(r"W\s*[1-7]|週|星期|禮拜|投藥|噴藥|消毒|不施工|不能|公休", notes, re.I):
-        override = re.search(r"(?:施工時間\s*[:：]?\s*|固定\s*|下午\s*|上午\s*|早上\s*)(\d{1,2})(?::(\d{2}))?\s*點?\s*(過後|以後|之後|後|以前|之前|前|施工)", notes)
-        if override:
-            hour = int(override.group(1))
-            if override.group(0).startswith("下午") and hour < 12:
-                hour += 12
-            suffix = override.group(3)
-            raw = f"{hour:02d}:{int(override.group(2) or 0):02d}" + ("" if suffix == "施工" else suffix)
-    if not re.search(r"W\s*[1-7]|週|星期|禮拜|投藥|噴藥|消毒|不施工|不能|公休", notes, re.I):
-        explicit = re.search(r"施工時間\s*[:：]?\s*(\d{1,2}:\d{2}(?:\s*[-~～至到]\s*\d{1,2}:\d{2})?)(?!\d)", notes)
-        if explicit and not override:
-            raw = explicit.group(1)
+    # Explicit, unconditional positive access windows take precedence.
+    if not re.search(r"W\s*[1-7]|週|星期|禮拜|投藥|噴藥|消毒|不施工|不能|公休|禁止|不可|勿", notes, re.I):
+        window = re.search(r"(?:施工時間\s*[:：]?\s*|固定\s*|下午\s*|上午\s*|早上\s*)(\d{1,2}):(\d{2})\s*[-–—~～至到]\s*(\d{1,2}):(\d{2})", notes)
+        if window:
+            h1, m1, h2, m2 = map(int, window.groups())
+            if "下午" in window.group(0):
+                h1 += 12 if h1 < 12 else 0
+                h2 += 12 if h2 < 12 else 0
+            raw = f"{h1:02d}:{m1:02d}-{h2:02d}:{m2:02d}"
+        else:
+            override = re.search(r"(?:施工時間\s*[:：]?\s*|固定\s*|下午\s*|上午\s*|早上\s*)(\d{1,2})(?::(\d{2}))?\s*點?\s*(過後|以後|之後|後|以前|之前|前|施工)", notes)
+            if override:
+                hour = int(override.group(1))
+                if override.group(0).startswith("下午") and hour < 12:
+                    hour += 12
+                suffix = override.group(3)
+                raw = f"{hour:02d}:{int(override.group(2) or 0):02d}" + ("" if suffix == "施工" else suffix)
+            else:
+                explicit = re.search(r"施工時間\s*[:：]?\s*(\d{1,2}:\d{2})(?!\d)", notes)
+                if explicit:
+                    raw = explicit.group(1)
     matches = list(_CLOCK.finditer(raw))
     clocks = [int(m.group(1)) * 60 + int(m.group(2)) for m in matches]
     if any(t >= 1440 or t < 0 for t in clocks):
@@ -112,7 +119,7 @@ def customer_start_options(value, note, duration, end_minutes=1140):
         while index < len(matches):
             if index + 1 < len(matches):
                 separator = raw[matches[index].end():matches[index + 1].start()].strip()
-                if separator in ("-", "~", "～", "至", "到"):
+                if separator in ("-", "–", "—", "~", "～", "至", "到"):
                     if clocks[index] >= clocks[index + 1]:
                         return [], "施工時間起訖順序錯誤"
                     ranges.append((clocks[index], clocks[index + 1]))
