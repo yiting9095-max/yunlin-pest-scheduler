@@ -1022,6 +1022,7 @@ with tab_customers:
                     freq = frequency_text.strip()
                     first = first_month.strip()
                     last_text = last_completed_text.strip()
+                    fixed_tech = "" if fixed_tech.strip() in ("不指定", "不限", "無指定", "無") else fixed_tech
                     duplicate = next(
                         (r for r in saved_customers
                          if r["customer_key"] != record_key
