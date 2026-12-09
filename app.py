@@ -926,6 +926,9 @@ with tab_customers:
                 original = dict(selected_record.get("details") or {}) if selected_record else {}
                 record_key = selected_record["customer_key"] if selected_record else ""
                 form_prefix = "manual_edit_" + record_key if selected_record else "manual_add"
+                if st.session_state.pop("customer_reset_form", None) == form_prefix:
+                    for suffix in ("name", "area", "frequency", "duration", "time", "staff", "address", "service", "weekdays", "tech", "first_month", "last_completed", "notes"):
+                        st.session_state.pop(form_prefix + "_" + suffix, None)
                 def existing_int(field, default):
                     try:
                         return max(5 if field == "預估工時(分鐘)" else 1,
@@ -1068,10 +1071,17 @@ with tab_customers:
                                 "last_completed": last_text or None,
                             }])
                             persisted = next((r for r in load_customers() if r["customer_key"] == (record_key or name)), None)
-                            if persisted is None or str((persisted.get("details") or {}).get("建議施工時間", "")) != time_preference.strip():
-                                raise RuntimeError("施工時間寫入後讀回驗證失敗，請重新確認。")
+                            if persisted is None:
+                                raise RuntimeError("客戶寫入後找不到資料。")
+                            actual = persisted.get("details") or {}
+                            mismatches = [field for field, value in details.items() if actual.get(field) != value]
+                            if (persisted.get("last_completed") or "") != last_text:
+                                mismatches.append("上次完工日期")
+                            if mismatches:
+                                raise RuntimeError("寫入後讀回不一致：" + "、".join(mismatches))
+                            st.session_state["customer_reset_form"] = form_prefix
                             st.session_state["customer_flash"] = (
-                                f"已更新：{name}" if selected_record else f"已新增：{name}"
+                                f"已更新並驗證永久資料庫：{name}。既有班表需重新產生才會套用。" if selected_record else f"已新增並驗證：{name}"
                             )
                             st.rerun()
                         except Exception as exc:
@@ -1255,7 +1265,7 @@ with tab_generate:
                 preview = pd.DataFrame(selected_customers).copy()
                 preview["排班類型"] = ["每月固定"] * len(monthly_customers) + (
                     [] if monthly_only else ["跨月到期"] * len(due))
-                show_cols = [c for c in ["客戶／案場", "施工頻率", "區域", "排班類型"] if c in preview.columns]
+                show_cols = [c for c in ["客戶／案場", "施工頻率", "區域", "建議施工時間", "特殊限制／備註", "排班類型"] if c in preview.columns]
                 st.dataframe(preview[show_cols], use_container_width=True, hide_index=True)
             if st.button(f"📅 產生 {month:%Y 年 %m 月} 排班（永久客戶資料庫）",
                          type="primary", key="generate_saved_month"):
