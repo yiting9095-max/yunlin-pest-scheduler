@@ -88,6 +88,10 @@ def customer_start_options(value, note, duration, end_minutes=1140):
                 hour += 12
             suffix = override.group(3)
             raw = f"{hour:02d}:{int(override.group(2) or 0):02d}" + ("" if suffix == "施工" else suffix)
+    if not re.search(r"W\s*[1-7]|週|星期|禮拜|投藥|噴藥|消毒|不施工|不能|公休", notes, re.I):
+        explicit = re.search(r"施工時間\s*[:：]?\s*(\d{1,2}:\d{2}(?:\s*[-~～至到]\s*\d{1,2}:\d{2})?)(?!\d)", notes)
+        if explicit and not override:
+            raw = explicit.group(1)
     matches = list(_CLOCK.finditer(raw))
     clocks = [int(m.group(1)) * 60 + int(m.group(2)) for m in matches]
     if any(t >= 1440 or t < 0 for t in clocks):
@@ -100,7 +104,7 @@ def customer_start_options(value, note, duration, end_minutes=1140):
         if any(word in raw for word in ("之後", "以後", "後", "過後")):
             ranges = [(value_minutes, end_minutes)]
         elif any(word in raw for word in ("之前", "以前", "前")):
-            ranges = [(480, value_minutes)]
+            ranges = [(max(0, min(360, value_minutes - duration)) if value_minutes <= 480 else 480, value_minutes)]
         else:
             exact = [value_minutes]
     else:
@@ -116,9 +120,9 @@ def customer_start_options(value, note, duration, end_minutes=1140):
                     continue
             exact.append(clocks[index])
             index += 1
-    starts = {t for t in exact if 480 <= t and t + duration <= end_minutes}
+    starts = {t for t in exact if 0 <= t and t + duration <= end_minutes}
     for first, last in ranges:
-        starts.update(range(max(480, first),
+        starts.update(range(max(0, first),
                             min(end_minutes, last) + 1 - duration, 15))
 
     # Only apply note restrictions that clearly describe access hours.
