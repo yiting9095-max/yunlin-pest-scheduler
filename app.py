@@ -377,6 +377,17 @@ def address_route_score(job, appointments, begin):
 
 
 def allocate(df, start, travel, limit, days_off, end_minutes=1140):
+    best = None
+    for strategy in range(3 if start.month == 2 else 1):
+        result = _allocate_once(df, start, travel, limit, days_off, end_minutes, strategy)
+        if best is None or (len(result[1]), -len(result[0])) < (len(best[1]), -len(best[0])):
+            best = result
+        if len(best[1]) == 0:
+            break
+    return best
+
+
+def _allocate_once(df, start, travel, limit, days_off, end_minutes=1140, strategy=0):
     """每日低工時優先補足；同區域優先，跨區保守緩衝，保留午休。"""
     end = monthrange(start.year, start.month)[1]
     dates = [date(start.year, start.month, d) for d in range(1, end + 1)
@@ -538,7 +549,8 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1140):
     jobs.sort(key=lambda j: (
         sum(1 for d in dates if j["earliest"] <= d.day <= j["latest"]
             and week_allowed(j, d) and d.weekday() in j["permitted"]),
-        len(j["start_options"]),
+        -j["duration"] if strategy == 1 else len(j["start_options"]),
+        j["area"] if strategy == 2 else "",
         j["pref"] is None,
         -j["min_staff"],
         len(j["techs"]),
@@ -716,6 +728,41 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1140):
                     + "、".join(shifted_names[:12])
                     + ("等" if len(shifted_names) > 12 else "")
                     + "（第1、3週 → 第2、4週）。")
+        # Transactional relocation: remove one existing booking, fit the pending
+        # visit, then reinsert the displaced visit using the normal constraints.
+        if start.month == 2:
+            still_pending = []
+            for job in remaining:
+                if place_job(job):
+                    continue
+                moved = False
+                blockers = {}
+                for (d, tech), appointments in occupied.items():
+                    if not (job["earliest"] <= d.day <= job["latest"]
+                            and week_allowed(job, d) and d.weekday() in job["permitted"]
+                            and tech in job["techs"]):
+                        continue
+                    for item in appointments:
+                        other = item["job"]
+                        if not is_songchuan(other["name"]):
+                            blockers[id(other)] = other
+                for other in list(blockers.values())[:12]:
+                    rows_before = scheduled[:]
+                    occupied_before = {key: items[:] for key, items in occupied.items()}
+                    removed = {id(item["schedule_row"]) for items in occupied.values()
+                               for item in items if item["job"] is other}
+                    for items in occupied.values():
+                        items[:] = [item for item in items if item["job"] is not other]
+                    scheduled[:] = [row for row in scheduled if id(row) not in removed]
+                    if place_job(job) and place_job(other):
+                        moved = True
+                        break
+                    scheduled[:] = rows_before
+                    for key, items in occupied_before.items():
+                        occupied[key][:] = items
+                if not moved:
+                    still_pending.append(job)
+            remaining = still_pending
         for job in remaining:
             reason, suggestion = pending_reason(job, dates, occupied, days_off, limit, end_minutes)
             pending.append({"店家": job["name"], "第幾次": job["visit"],
