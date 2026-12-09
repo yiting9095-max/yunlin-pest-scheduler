@@ -78,6 +78,16 @@ def customer_start_options(value, note, duration, end_minutes=1140):
     notes = unicodedata.normalize("NFKC", str(note or ""))
     if "投藥" in raw and ("噴藥" in raw or "消毒" in raw):
         return [], "複合施工項目有不同時段，請確認本月服務"
+    # Explicit, unqualified note times override the suggested time.
+    # Conditional weekday/service notes must not become universal hours.
+    if not re.search(r"W\s*[1-7]|週|星期|禮拜|投藥|噴藥|消毒|不施工|不能|公休", notes, re.I):
+        override = re.search(r"(?:施工時間\s*[:：]?\s*|固定\s*|下午\s*|上午\s*|早上\s*)(\d{1,2})(?::(\d{2}))?\s*點?\s*(過後|以後|之後|後|以前|之前|前|施工)", notes)
+        if override:
+            hour = int(override.group(1))
+            if override.group(0).startswith("下午") and hour < 12:
+                hour += 12
+            suffix = override.group(3)
+            raw = f"{hour:02d}:{int(override.group(2) or 0):02d}" + ("" if suffix == "施工" else suffix)
     matches = list(_CLOCK.finditer(raw))
     clocks = [int(m.group(1)) * 60 + int(m.group(2)) for m in matches]
     if any(t >= 1440 or t < 0 for t in clocks):
