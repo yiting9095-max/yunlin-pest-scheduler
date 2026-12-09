@@ -123,7 +123,10 @@ def customer_start_options(value, note, duration, end_minutes=1140):
         starts = {t for t in starts if t >= lower}
     before = re.search(r"(?:平日)?(下午|上午|早上)?\s*(\d{1,2})(?::(\d{2}))?\s*點?\s*(?:以前|之前|前)(?![往])", notes)
     if before:
-        hour = int(before.group(2))\n        if before.group(1) == "下午" and hour < 12:\n            hour += 12\n        upper = hour * 60 + int(before.group(3) or 0)
+        hour = int(before.group(2))
+        if before.group(1) == "下午" and hour < 12:
+            hour += 12
+        upper = hour * 60 + int(before.group(3) or 0)
         starts = {t for t in starts if t + duration <= upper}
     if "2-4點不施工" in notes:
         starts = {t for t in starts if t + duration <= 840 or t >= 960}
