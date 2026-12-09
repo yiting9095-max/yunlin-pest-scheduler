@@ -429,7 +429,8 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1140):
             continue
         area = str(row.get("區域", "")).strip()
         weeks, week_error = parse_limited_weeks(row.get("特殊限制／備註", ""))
-        if count == 2 and not weeks and not week_error:
+        explicit_weeks = bool(weeks)
+        if count == 2 and not weeks and not week_error and start.month != 2:
             weeks = {1, 3}
         if week_error:
             pending.append({"店家": name, "原因": "限定週次備註有誤", "建議處理": week_error})
@@ -499,6 +500,7 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1140):
                 "start_options": start_options,
                 "permitted": permitted, "techs": techs, "min_staff": min_staff,
                 "weeks": per_visit_weeks[visit],
+                "explicit_weeks": explicit_weeks,
                 "visit": visit + 1, "earliest": earliest, "latest": latest,
                 "order": order,
             })
@@ -534,6 +536,9 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1140):
 
     # 先安排受限較多的工作，降低指定時段及指定師傅的漏排率。
     jobs.sort(key=lambda j: (
+        sum(1 for d in dates if j["earliest"] <= d.day <= j["latest"]
+            and week_allowed(j, d) and d.weekday() in j["permitted"]),
+        len(j["start_options"]),
         j["pref"] is None,
         -j["min_staff"],
         len(j["techs"]),
@@ -608,24 +613,24 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1140):
                     continue
                 lead_appointments = occupied[(d, team[0])]
                 for begin, finish in available_slots(
-                        lead_appointments, job["duration"], job["pref"],
+                        [], job["duration"], job["pref"],
                         job["open_from"], job["open_until"],
                         job.get("start_options")):
                     workloads, relations, internal_gaps = [], [], 0
                     valid = True
                     for tech in team:
                         appointments = occupied[(d, tech)]
-                        # 依區域採用保守的交通緩衝，兩位師傅都必須符合。
-                        if any(not (finish + max(travel,
-                                                90 if area_relation(item["area"], job["area"]) == 2
-                                                else 45 if area_relation(item["area"], job["area"]) == 1
-                                                else 0) <= item["begin"]
-                                    or begin >= item["finish"] + max(
-                                        travel,
-                                        90 if area_relation(item["area"], job["area"]) == 2
-                                        else 45 if area_relation(item["area"], job["area"]) == 1
-                                        else 0))
-                               for item in appointments):
+                        # Only consecutive appointments require travel; identical verified addresses need no drive.
+                        ordered_route = sorted(appointments + [{"begin": begin, "finish": finish,
+                            "area": job["area"], "job": job}], key=lambda x: x["begin"])
+                        def route_buffer(left, right):
+                            addr = left.get("job", {}).get("full_address", "")
+                            if addr and addr == right.get("job", {}).get("full_address", ""):
+                                return 0
+                            relation = area_relation(left["area"], right["area"])
+                            return max(travel, 90 if relation == 2 else 45 if relation == 1 else 0)
+                        if any(left["finish"] + route_buffer(left, right) > right["begin"]
+                               for left, right in zip(ordered_route, ordered_route[1:])):
                             valid = False
                             break
                         if not lunch_possible([(x["begin"], x["finish"]) for x in appointments] +
@@ -704,7 +709,8 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1140):
         # whole pair in weeks 2/4. The helper rolls back both visits unless
         # both replacements fit every normal scheduling restriction.
         remaining, shifted_names = shift_unplaced_pairs(
-            jobs, remaining, occupied, scheduled, place_job, start)
+            [j for j in jobs if not j["explicit_weeks"]],
+            remaining, occupied, scheduled, place_job, start)
         if shifted_names:
             st.info(f"已將 {len(shifted_names)} 家每月兩次客戶整組順延："
                     + "、".join(shifted_names[:12])
