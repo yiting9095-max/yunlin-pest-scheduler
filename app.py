@@ -6,7 +6,7 @@ from itertools import combinations
 import pandas as pd
 import streamlit as st
 from calendar_view import validate_schedule, show_calendar
-from schedule_store import configured, load_month, save_month, list_months, load_customers, upsert_customers
+from schedule_store import configured, load_month, save_month, list_months, load_customers, upsert_customers, api
 from schedule_repair import rescue_pending, pending_reason
 from schedule_fallback import shift_unplaced_pairs
 from team_rules import required_staff
@@ -193,6 +193,40 @@ with month_date_col:
     month = st.date_input("排程月份", key="selected_month_date",
                           help="可選擇任何月份，例如 2026/12/01；不必先在左側找到該月份。")
 
+month = month.replace(day=1)
+staff_month = month.strftime("%Y-%m")
+staff_key = "include_e_" + staff_month
+staff_cache = st.session_state.setdefault("monthly_staff_preferences", {})
+if staff_month not in staff_cache:
+    staff_cache[staff_month] = staff_month == "2027-02"
+    if configured():
+        try:
+            settings = api("GET", "monthly_staff_settings?month=eq." + staff_month + "&select=include_e")
+            if settings:
+                staff_cache[staff_month] = bool(settings[0]["include_e"])
+        except Exception as exc:
+            st.warning("E 師傅設定讀取失敗：" + str(exc))
+if staff_key not in st.session_state:
+    st.session_state[staff_key] = staff_cache[staff_month]
+def save_e_preference():
+    selected = bool(st.session_state[staff_key])
+    if configured():
+        try:
+            api("POST", "monthly_staff_settings?on_conflict=month",
+                [{"month": staff_month, "include_e": selected}],
+                "resolution=merge-duplicates,return=minimal")
+        except Exception as exc:
+            st.session_state[staff_key] = staff_cache[staff_month]
+            st.session_state["staff_setting_error"] = str(exc)
+            return
+    staff_cache[staff_month] = selected
+include_e = st.checkbox(f"{staff_month}｜E 師傅（老闆）參與自動排班",
+                        key=staff_key, on_change=save_e_preference)
+if st.session_state.get("staff_setting_error"):
+    st.error("E 師傅設定儲存失敗：" + st.session_state.pop("staff_setting_error"))
+st.caption("本月自動排班人員：" + ("A、B、C、D、E" if include_e else "A、B、C、D") +
+           "。勾選不會立即改動已儲存班表；重新排班時生效。")
+
 with st.expander("⚙️ 排班設定（平常不用調整）", expanded=False):
     monthly_only = st.checkbox("本次只排每月固定客戶（不含跨月／連續施工）", value=False,
                                help="預設包含本月到期的跨月與連續施工客戶；如只排每月固定客戶可勾選。")
@@ -376,10 +410,10 @@ def address_route_score(job, appointments, begin):
     return (0, min(matches)) if matches else (1, 0)
 
 
-def allocate(df, start, travel, limit, days_off, end_minutes=1140):
+def allocate(df, start, travel, limit, days_off, end_minutes=1140, include_e=False):
     best = None
     for strategy in range(3 if start.month == 2 else 1):
-        result = _allocate_once(df, start, travel, limit, days_off, end_minutes, strategy)
+        result = _allocate_once(df, start, travel, limit, days_off, end_minutes, strategy, include_e)
         if best is None or (len(result[1]), -len(result[0])) < (len(best[1]), -len(best[0])):
             best = result
         if len(best[1]) == 0:
@@ -387,14 +421,15 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1140):
     return best
 
 
-def _allocate_once(df, start, travel, limit, days_off, end_minutes=1140, strategy=0):
+def _allocate_once(df, start, travel, limit, days_off, end_minutes=1140, strategy=0, include_e=False):
     """每日低工時優先補足；同區域優先，跨區保守緩衝，保留午休。"""
     end = monthrange(start.year, start.month)[1]
     dates = [date(start.year, start.month, d) for d in range(1, end + 1)
              if date(start.year, start.month, d).weekday() < 5
              and date(start.year, start.month, d) != date(2027, 1, 1)
              and not date(2027, 2, 4) <= date(start.year, start.month, d) <= date(2027, 2, 9)]
-    occupied = {(d, t): [] for d in dates for t in "ABCD"}
+    active_techs = "ABCDE" if include_e else "ABCD"
+    occupied = {(d, t): [] for d in dates for t in active_techs}
     scheduled, pending, unplaced = [], [], []
     jobs = []
     for order, (_, row) in enumerate(df.iterrows()):
@@ -491,7 +526,7 @@ def _allocate_once(df, start, travel, limit, days_off, end_minutes=1140, strateg
                             "建議處理": "請確認星期、公休備註及週一至週五排班規則"})
             continue
         fixed_tech = str(row.get("指定防治師", "")).strip().upper()
-        techs = [fixed_tech] if fixed_tech in "ABCD" and fixed_tech else list("ABCD")
+        techs = [fixed_tech] if fixed_tech in "ABCD" and fixed_tech else list(active_techs)
         # Two monthly visits with "限定第1、3週" normally use weeks 1 and 3.
         # If week 1 contains no weekdays, both visits shift to weeks 2 and 4.
         per_visit_weeks = visit_week_limits(weeks, count, start)
@@ -565,7 +600,7 @@ def _allocate_once(df, start, travel, limit, days_off, end_minutes=1140, strateg
     # 先為同一組兩位師傅保留整段施工，避免被其他客戶分割。
     songchuan_jobs = [job for job in jobs if is_songchuan(job["name"])]
     if songchuan_jobs:
-        group_plan = plan_songchuan_day(songchuan_jobs, dates, days_off, end_minutes, limit)
+        group_plan = plan_songchuan_day(songchuan_jobs, dates, days_off, end_minutes, limit, active_techs)
         if group_plan is None:
             for job in songchuan_jobs:
                 pending.append({"店家": job["name"], "第幾次": job["visit"],
@@ -603,9 +638,9 @@ def _allocate_once(df, start, travel, limit, days_off, end_minutes=1140, strateg
         if job["min_staff"] == 2:
             if len(job["techs"]) == 1:
                 fixed = job["techs"][0]
-                teams = [(fixed, other) for other in "ABCD" if other != fixed]
+                teams = [(fixed, other) for other in active_techs if other != fixed]
             else:
-                teams = list(combinations("ABCD", 2))
+                teams = list(combinations(active_techs, 2))
         else:
             teams = [(tech,) for tech in job["techs"]]
 
@@ -1271,7 +1306,7 @@ with tab_generate:
             if st.button(f"📅 產生 {month:%Y 年 %m 月} 排班（永久客戶資料庫）",
                          type="primary", key="generate_saved_month"):
                 st.session_state.pop("calendar_editor", None)
-                result = allocate(pd.DataFrame(selected_customers), month, buffer, max_jobs, leave, day_end_minutes)
+                result = allocate(pd.DataFrame(selected_customers), month, buffer, max_jobs, leave, day_end_minutes, include_e=include_e)
                 try:
                     save_month(month_key, result[0], result[1])
                     st.session_state["schedule_result"] = result
@@ -1401,7 +1436,7 @@ with tab_generate:
             st.caption("目前選擇永久資料庫，請使用上方「產生本月排班（永久客戶資料庫）」按鈕；Excel 不會取代資料庫名單。")
         if source == "本次上傳的 Excel" and st.button("產生試排班", type="primary"):
             st.session_state.pop("calendar_editor", None)
-            result = allocate(df_for_schedule, month, buffer, max_jobs, leave, day_end_minutes)
+            result = allocate(df_for_schedule, month, buffer, max_jobs, leave, day_end_minutes, include_e=include_e)
             if configured():
                 try:
                     save_month(month_key, result[0], result[1])
@@ -1414,7 +1449,7 @@ with tab_generate:
     if not files and due and not monthly_only and source != "已儲存客戶（不用上傳）":
         st.info(f"本月有 {len(due)} 家跨月客戶，無須重新上傳 Excel。")
         if st.button("產生跨月客戶試排班"):
-            result = allocate(pd.DataFrame(due), month, buffer, max_jobs, leave, day_end_minutes)
+            result = allocate(pd.DataFrame(due), month, buffer, max_jobs, leave, day_end_minutes, include_e=include_e)
             try:
                 save_month(month_key, result[0], result[1])
                 st.session_state["schedule_result"] = result
@@ -1757,7 +1792,7 @@ with tab_schedule:
                 st.error(f"儲存失敗：{exc}")
 
         st.markdown("#### 班表明細｜直接編輯")
-        st.caption("直接修改表格，按儲存後月曆與下載檔同步更新。E 為老闆手動支援，不參與自動排班。勾選移至待排可取消本次施工，不會刪除客戶資料。")
+        st.caption("直接修改表格，按儲存後月曆與下載檔同步更新。E 為老闆，可依月份設定參與自動排班。勾選移至待排可取消本次施工，不會刪除客戶資料。")
         if not scheduled.empty:
             day_options = ["整月"] + sorted(scheduled["日期"].dropna().astype(str).unique().tolist())
             filter_day, filter_tech = st.columns([2, 1])
@@ -1836,8 +1871,8 @@ with tab_schedule:
                     add_day = st.date_input("施工日期", value=month,
                                             min_value=month,
                                             max_value=date(month.year, month.month, monthrange(month.year, month.month)[1]))
-                    add_tech = st.selectbox("師傅", list("ABCDE"), format_func=lambda x: "E（老闆・手動支援）" if x == "E" else x)
-                    add_assistant = st.selectbox("協作師傅", [""] + list("ABCDE"), format_func=lambda x: "E（老闆・手動支援）" if x == "E" else x)
+                    add_tech = st.selectbox("師傅", list("ABCDE"), format_func=lambda x: "E（老闆）" if x == "E" else x)
+                    add_assistant = st.selectbox("協作師傅", [""] + list("ABCDE"), format_func=lambda x: "E（老闆）" if x == "E" else x)
                     add_start = st.time_input("開始時間", value=time(8, 0), step=300)
                     add_end = st.time_input("結束時間", value=time(9, 0), step=300)
                     add_visit = st.number_input("第幾次", min_value=1, value=int(next_visit), step=1)
