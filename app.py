@@ -6,6 +6,7 @@ from itertools import combinations
 import pandas as pd
 import streamlit as st
 from calendar_view import validate_schedule, show_calendar
+from detail_grid_edit import EDITABLE as DETAIL_EDITABLE, prepare_detail_changes
 from quick_visit_edit import matches_saved_snapshot, show_quick_visit_editor, show_quick_visit_receipt
 from schedule_store import configured, load_month, save_month, list_months, load_customers, upsert_customers, api
 from schedule_repair import rescue_pending, pending_reason
@@ -1499,6 +1500,8 @@ if "schedule_result" in st.session_state:
         for r in saved_customers
     }
 
+    details_customers = {str(v.get("客戶／案場") or key).strip(): v for key, v in customer_records.items()}
+
     def visit_key(row):
         try:
             visit = int(float(row.get("第幾次", 0)))
@@ -1506,7 +1509,7 @@ if "schedule_result" in st.session_state:
             visit = 0
         return (str(row.get("店家", "")).strip(), visit)
 
-    def persist_manual(candidate, next_pending, receipt=None):
+    def persist_manual(candidate, next_pending, receipt=None, detail_draft_key=None):
         candidate = candidate.reset_index(drop=True)
         if not candidate.empty and not candidate["日期"].astype(str).str.fullmatch(
                 f"{month:%Y-%m}-[0-9]{{2}}", na=False).all():
@@ -1538,7 +1541,7 @@ if "schedule_result" in st.session_state:
             return
         try:
             candidate = candidate.sort_values(["日期", "師傅", "開始"]).reset_index(drop=True)
-            if receipt is not None:
+            if receipt is not None or detail_draft_key is not None:
                 latest = load_month(month_key)
                 if latest is None or not matches_saved_snapshot(latest, raw_scheduled, pending):
                     st.error("這個月份的正式班表已變更，沒有儲存。請重新整理頁面，再選一次要修改的趟次。")
@@ -1547,6 +1550,10 @@ if "schedule_result" in st.session_state:
             st.session_state["schedule_result"] = (candidate.copy(), next_pending.copy())
             st.session_state["unified_saved_month"] = month_key
             st.session_state.pop("quick_visit_receipt", None)
+            if detail_draft_key is not None:
+                st.session_state.pop(detail_draft_key, None)
+                reset = f"details_edit_reset_{month_key}"
+                st.session_state[reset] = st.session_state.get(reset, 0) + 1
             if receipt is not None:
                 st.session_state.pop(f"quick_visit_preview_{month_key}", None)
                 st.session_state.pop(f"quick_visit_resume_{month_key}", None)
@@ -1817,7 +1824,7 @@ with tab_schedule:
             st.caption("已放大字體與每日格子；案件較多時，可在該師傅的日期格內上下捲動。")
             st.components.v1.html(month_html, height=1510, scrolling=True)
         st.markdown("#### 班表明細｜直接編輯")
-        st.caption("直接修改表格，按儲存後月曆與下載檔同步更新。E 為老闆，可依月份設定參與自動排班。勾選移至待排可取消本次施工，不會刪除客戶資料。")
+        st.caption("雙擊「店家」「開始」或「結束」欄即可修改；輸入時間後按 Enter。改完按「預覽班表修改」，確認後才會同步更新月曆。")
         if not scheduled.empty:
             day_options = ["整月"] + sorted(scheduled["日期"].dropna().astype(str).unique().tolist())
             filter_day, filter_tech = st.columns([2, 1])
@@ -1837,40 +1844,58 @@ with tab_schedule:
             display = visible.sort_values(["日期", "開始"]).copy()
             st.caption(f"目前顯示 {len(display)} 趟；日期格式 YYYY-MM-DD，時間格式 HH:MM。")
             if not display.empty:
-                editable_cols = ["日期", "師傅", "協作師傅", "開始", "結束"]
-                display["移至待排"] = False
+                editor_base = display[list(DETAIL_EDITABLE)].copy()
+                editor_base["移至待排"] = False
                 result_key = hashlib.sha256(repr(display.index.tolist()).encode()).hexdigest()[:12]
-                editor_key = f"manual_editor_{month_key}_{selected_day}_{selected_tech}_{revision}_{result_key}"
-                with st.form(editor_key + "_form"):
+                reset_key = f"details_edit_reset_{month_key}"
+                editor_key = f"manual_editor_{month_key}_{revision}_{result_key}_{st.session_state.get(reset_key, 0)}"
+                draft_key = f"details_edit_preview_{month_key}"
+                shop_options = sorted(set(details_customers) | set(editor_base["店家"].dropna().astype(str)))
+                draft = st.session_state.get(draft_key)
+                if draft and draft["editor_key"] != editor_key:
+                    st.session_state.pop(draft_key, None)
+                    draft = None
+                if draft:
+                    st.info("下列修改還沒儲存。換店家時，原趟會移至待排，不會刪除客戶。")
+                    st.dataframe(draft["changes"], hide_index=True, use_container_width=True)
+                    confirm, back = st.columns(2)
+                    if confirm.button("確認儲存並更新月曆", type="primary", key=editor_key + "_save"):
+                        persist_manual(draft["candidate"], draft["pending"], detail_draft_key=draft_key)
+                    if back.button("取消預覽", key=editor_key + "_back"):
+                        st.session_state.pop(draft_key, None)
+                        st.session_state[reset_key] = st.session_state.get(reset_key, 0) + 1
+                        st.rerun()
+                else:
                     edited = st.data_editor(
-                        display, num_rows="fixed", use_container_width=True,
+                        display.assign(移至待排=False), num_rows="fixed", use_container_width=True,
                         hide_index=True, key=editor_key,
-                        disabled=[c for c in display.columns if c not in editable_cols + ["移至待排"]],
+                        column_order=list(DETAIL_EDITABLE) + ["區域", "第幾次", "移至待排"] +
+                                     [col for col in ("施工備註", "本趟備註") if col in display.columns],
+                        disabled=[c for c in display.columns if c not in DETAIL_EDITABLE],
                         column_config={
+                            "店家": st.column_config.SelectboxColumn("店家", options=shop_options, required=True, width="medium"),
                             "師傅": st.column_config.SelectboxColumn("師傅", options=list("ABCDE"), required=True),
                             "協作師傅": st.column_config.SelectboxColumn("協作師傅", options=[""] + list("ABCDE")),
+                            "開始": st.column_config.TextColumn("開始", help="24 小時制，例如 08:30", required=True),
+                            "結束": st.column_config.TextColumn("結束", help="24 小時制，例如 09:10", required=True),
                             "移至待排": st.column_config.CheckboxColumn("移至待排", default=False),
                         },
                     )
-                    submit = st.form_submit_button("儲存修改並更新月曆", type="primary")
-                if submit:
-                    candidate = scheduled.copy()
-                    removed = display.index[edited["移至待排"].fillna(False).to_numpy(dtype=bool)]
-                    for c in editable_cols:
-                        candidate.loc[display.index, c] = edited[c].to_numpy()
-                    next_pending = pending.copy()
-                    existing_pending = {visit_key(row) for _, row in next_pending.iterrows()}
-                    additions = []
-                    for idx in removed:
-                        row = scheduled.loc[idx]
-                        key = visit_key(row)
-                        if key not in existing_pending:
-                            additions.append({"店家": row["店家"], "第幾次": row["第幾次"],
-                                              "原因": "人工取消原排程", "建議處理": "請重新安排施工日期"})
-                            existing_pending.add(key)
-                    if additions:
-                        next_pending = pd.concat([next_pending, pd.DataFrame(additions)], ignore_index=True)
-                    persist_manual(candidate.drop(index=removed), next_pending)
+                    if st.button("預覽班表修改", type="primary", key=editor_key + "_preview"):
+                        try:
+                            candidate, next_pending, changes = prepare_detail_changes(
+                                scheduled, pending, display, edited, details_customers, month,
+                                day_end_minutes, frequency)
+                        except ValueError as exc:
+                            st.error(str(exc))
+                        else:
+                            if changes:
+                                st.session_state[draft_key] = {
+                                    "editor_key": editor_key, "candidate": candidate,
+                                    "pending": next_pending, "changes": changes}
+                                st.rerun()
+                            else:
+                                st.info("表格沒有修改；輸入時間後請按 Enter，再按預覽。")
             else:
                 st.info("這個日期／師傅沒有安排工作。")
         else:
