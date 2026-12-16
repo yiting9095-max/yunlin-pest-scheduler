@@ -10,6 +10,7 @@ from detail_grid_edit import EDITABLE as DETAIL_EDITABLE, prepare_detail_changes
 from quick_visit_edit import matches_saved_snapshot, show_quick_visit_editor, show_quick_visit_receipt
 from schedule_store import configured, load_month, save_month, list_months, load_customers, upsert_customers, api
 from schedule_repair import rescue_pending, pending_reason
+from region_cluster import propose_region_clustering
 from schedule_fallback import shift_unplaced_pairs
 from team_rules import required_staff
 from customer_constraints import effective_weekdays, customer_start_options
@@ -1509,7 +1510,8 @@ if "schedule_result" in st.session_state:
             visit = 0
         return (str(row.get("店家", "")).strip(), visit)
 
-    def persist_manual(candidate, next_pending, receipt=None, detail_draft_key=None):
+    def persist_manual(candidate, next_pending, receipt=None, detail_draft_key=None,
+                       check_snapshot=False):
         candidate = candidate.reset_index(drop=True)
         if not candidate.empty and not candidate["日期"].astype(str).str.fullmatch(
                 f"{month:%Y-%m}-[0-9]{{2}}", na=False).all():
@@ -1541,7 +1543,7 @@ if "schedule_result" in st.session_state:
             return
         try:
             candidate = candidate.sort_values(["日期", "師傅", "開始"]).reset_index(drop=True)
-            if receipt is not None or detail_draft_key is not None:
+            if receipt is not None or detail_draft_key is not None or check_snapshot:
                 latest = load_month(month_key)
                 if latest is None or not matches_saved_snapshot(latest, raw_scheduled, pending):
                     st.error("這個月份的正式班表已變更，沒有儲存。請重新整理頁面，再選一次要修改的趟次。")
@@ -1685,6 +1687,57 @@ with tab_schedule:
         metrics[2].metric("排班師傅", "A · B · C · D" + (" · E" if has_e else ""))
         if not pending.empty:
             st.warning(f"還有 {len(pending)} 趟待排或待確認，請展開下方待排清單。")
+        with st.expander("🧭 同地區集中整理（不用重新排班）", expanded=False):
+            st.caption(
+                "直接整理目前已儲存的班表：把落單的店家移到同一地區已有的那一天、"
+                "同一位師傅，例如崙背的店盡量集中在崙背那天。不會重新排班、"
+                "不會動待排清單；每趟最多移動一次，並保留客戶可施工星期、"
+                "施工時段、指定師傅、限定週次、休假、午休與交通緩衝。"
+                "先預覽每一趟的異動，確認後才儲存。"
+            )
+            cluster_key = f"region_cluster_preview_{month_key}"
+            cluster_preview = st.session_state.get(cluster_key)
+            if cluster_preview and cluster_preview.get("revision") != revision:
+                st.session_state.pop(cluster_key, None)
+                cluster_preview = None
+            if st.button("預覽同地區集中整理", type="primary",
+                         key=f"region_cluster_run_{month_key}",
+                         disabled=scheduled.empty):
+                with st.spinner("正在比對同地區班表，尋找可集中的趟次…"):
+                    clustered, cluster_changes, score_before, score_after = \
+                        propose_region_clustering(
+                            scheduled.to_dict("records"), details_customers,
+                            leave=leave, travel=buffer, max_jobs=max_jobs,
+                            end_minutes=day_end_minutes, week_limits=week_limits)
+                st.session_state[cluster_key] = {
+                    "revision": revision,
+                    "candidate": pd.DataFrame(clustered, columns=scheduled.columns),
+                    "changes": cluster_changes,
+                    "score_before": score_before, "score_after": score_after,
+                }
+                st.rerun()
+            if cluster_preview:
+                cluster_changes = cluster_preview["changes"]
+                if not cluster_changes:
+                    st.info("目前班表已盡量同地區集中，沒有找到不違反客戶限制的移動。")
+                else:
+                    improvement = cluster_preview["score_before"] - cluster_preview["score_after"]
+                    st.success(
+                        f"找到 {len(cluster_changes)} 趟可集中，地區分散程度改善 "
+                        f"{improvement:.0f} 分（分數越低越集中）。尚未儲存，請先核對下表。")
+                    st.dataframe(pd.DataFrame(cluster_changes),
+                                 hide_index=True, use_container_width=True)
+                    cluster_confirm, cluster_cancel = st.columns(2)
+                    if cluster_confirm.button(
+                            "確認儲存集中整理", type="primary",
+                            key=f"region_cluster_save_{month_key}"):
+                        persist_manual(cluster_preview["candidate"], pending,
+                                       check_snapshot=True)
+                    if cluster_cancel.button(
+                            "取消，不修改班表",
+                            key=f"region_cluster_cancel_{month_key}"):
+                        st.session_state.pop(cluster_key, None)
+                        st.rerun()
         with st.expander("🤖 AI 臨時調班諮詢", expanded=False):
             st.caption(
                 "例如：A 師傅突然請假、客戶臨時改時間、下雨延後或緊急插單。"
