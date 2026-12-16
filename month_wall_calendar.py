@@ -18,6 +18,7 @@ TECH_COLORS = {
     "B": ("#e7f5e8", "#2b7548"),
     "C": ("#fff1dc", "#a05b12"),
     "D": ("#f2e8ff", "#74469b"),
+    "E": ("#ffe6e6", "#a83248"),
 }
 TECHNICIANS = ("A", "B", "C", "D")
 
@@ -112,9 +113,9 @@ def build_month_wall_calendar(month, scheduled, pending_count=0, technician=None
     """
     if technician is not None:
         technician = str(technician).strip().upper()
-        if technician not in (*TECHNICIANS, "全部"):
-            raise ValueError("師傅必須是 A、B、C、D 或全部")
-    selected = technician if technician in TECHNICIANS else None
+        if technician not in (*TECHNICIANS, "E", "全部"):
+            raise ValueError("師傅必須是 A、B、C、D、E 或全部")
+    selected = technician if technician in (*TECHNICIANS, "E") else None
     if isinstance(month, str):
         year, number = map(int, month[:7].split("-"))
     else:
@@ -153,8 +154,10 @@ def build_month_wall_calendar(month, scheduled, pending_count=0, technician=None
             else:
                 date_headers.append('<div class="day outside"></div>')
 
+        week_technicians = [tech for tech in technicians if tech != "E" or selected == "E"
+                            or any(_jobs_for_technician(entries.get(day, []), "E") for day in dates if day)]
         rows_html = []
-        for technician_name in technicians:
+        for technician_name in week_technicians:
             bg, border = TECH_COLORS.get(technician_name, ("#eef1f5", "#566275"))
             rows_html.append(
                 f'<div class="tech-label" style="--job-bg:{bg};--job-border:{border}">'
@@ -175,7 +178,7 @@ def build_month_wall_calendar(month, scheduled, pending_count=0, technician=None
                     + '</div>'
                 )
         weeks_html.append(
-            f'<section class="week" style="--tech-rows:{len(technicians)}">'
+            f'<section class="week" style="--tech-rows:{len(week_technicians)}">'
             + "".join(date_headers) + "".join(rows_html) + '</section>'
         )
 
@@ -183,7 +186,7 @@ def build_month_wall_calendar(month, scheduled, pending_count=0, technician=None
     legend = "".join(
         f'<span><i class="swatch" style="background:{TECH_COLORS[tech][1]}"></i>'
         f'{tech} 師傅</span>'
-        for tech in TECHNICIANS if tech in technicians
+        for tech in (*TECHNICIANS, "E") if tech in technicians
     )
     styles = """
 :root { color-scheme: light; }
@@ -315,7 +318,7 @@ body { margin: 0; background: #eef1f5; color: #1d2939;
 <style>{styles}</style></head>
 <body>
 <div class="toolbar"><div><b>整月月曆｜{view_name}</b><br>
-<small>放大檢視每週 A、B、C、D 各列；工作較多時可在格內上下捲動。列印仍使用 A3 橫式。</small></div>
+<small>放大檢視每週 A、B、C、D 各列，E 有施工才顯示；工作較多時可在格內上下捲動。列印仍使用 A3 橫式。</small></div>
 <button class="print-btn" onclick="window.print()">列印／另存 PDF</button></div>
 <main class="sheet">
 <div class="heading"><div><div class="brand">耘箖環衛｜施工排班月曆</div>
@@ -336,5 +339,5 @@ def calendar_filename(month, technician=None):
     else:
         key = f"{month.year:04d}-{month.month:02d}"
     selected = str(technician or "").strip().upper()
-    suffix = f"{selected}師傅" if selected in TECHNICIANS else "全體師傅_每人一列"
+    suffix = f"{selected}師傅" if selected in (*TECHNICIANS, "E") else "全體師傅_每人一列"
     return f"耘箖環衛_{key}_{suffix}_整月排班月曆.html"
