@@ -66,10 +66,10 @@ def validate_schedule(df, days_off, travel, limit, end_minutes=1020,
             issues.append(f"第 {i+1} 列：{r.get('店家', '')} 備註限定 {weeks_text}，不可排在 {day:%m/%d}")
         members = team_members(r)
         raw_assistant = str(r.get("協作師傅", "") or "").strip().upper()
-        if (not members or any(t not in "ABCD" or len(t) != 1 for t in members)
+        if (not members or any(t not in "ABCDE" or len(t) != 1 for t in members)
                 or (raw_assistant and raw_assistant not in ("NAN", "NONE")
                     and raw_assistant == str(r["師傅"]).strip().upper())):
-            issues.append(f"第 {i+1} 列：師傅與協作師傅須為不同的 A、B、C、D")
+            issues.append(f"第 {i+1} 列：師傅與協作師傅須為不同的 A、B、C、D、E")
             continue
         if len(members) < required_staff(r.get("店家", "")):
             issues.append(f"第 {i+1} 列：{r.get('店家', '')} 每次施工至少需兩位師傅")
@@ -131,13 +131,15 @@ def show_calendar(df, days_off, travel, limit, end_minutes=1020,
                     crew = "＋".join(team_members(r))
                     st.info(f"**{r['開始']}–{r['結束']}｜{crew} 師傅**\n\n{r['區域']} · {r['店家']}")
     else:
-        for tech in "ABCD":
-            st.markdown(f"**{tech} 師傅**")
+        for tech in "ABCDE":
             week_end = selected + timedelta(days=5)
             assistants = df["協作師傅"] if "協作師傅" in df.columns else pd.Series("", index=df.index)
             subset = df[((df["師傅"] == tech) | (assistants == tech)) &
                         (df["日期"].astype(str) >= selected.isoformat()) &
                         (df["日期"].astype(str) < week_end.isoformat())]
+            if tech == "E" and subset.empty:
+                continue
+            st.markdown(f"**{tech} 師傅**")
             if subset.empty:
                 st.caption("本週無排程")
             else:
