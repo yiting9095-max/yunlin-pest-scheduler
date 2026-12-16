@@ -211,8 +211,8 @@ with st.expander("⚙️ 排班設定（平常不用調整）", expanded=False):
         max_jobs = st.number_input("每位師傅每日最多案數", min_value=1, max_value=10, value=10)
     st.caption("師傅休假日請以 YYYY-MM-DD 填寫，多個日期用逗號分隔。")
     leave = {}
-    cols = st.columns(4)
-    for i, tech in enumerate("ABCD"):
+    cols = st.columns(5)
+    for i, tech in enumerate("ABCDE"):
         raw = cols[i].text_input(f"{tech} 師傅休假日", placeholder="2026-11-12,2026-11-20")
         leave[tech] = {x.strip() for x in raw.split(",") if x.strip()}
 
@@ -1527,7 +1527,8 @@ with tab_schedule:
         metrics = st.columns(3)
         metrics[0].metric("已排工作", f"{len(scheduled)} 趟")
         metrics[1].metric("待排／待確認", f"{len(pending)} 趟")
-        metrics[2].metric("排班師傅", "A · B · C · D")
+        has_e = any(scheduled.get(col, pd.Series(dtype=str)).fillna("").astype(str).str.strip().str.upper().eq("E").any() for col in ("師傅", "協作師傅"))
+        metrics[2].metric("排班師傅", "A · B · C · D" + (" · E" if has_e else ""))
         if not pending.empty:
             st.warning(f"還有 {len(pending)} 趟待排或待確認，請展開下方待排清單。")
         with st.expander("🤖 AI 臨時調班諮詢", expanded=False):
@@ -1570,7 +1571,7 @@ with tab_schedule:
                 with ai_tech_col:
                     ai_involved_tech = st.selectbox(
                         "涉及哪位師傅",
-                        ["全部", "A", "B", "C", "D"],
+                        ["全部", "A", "B", "C", "D"] + (["E"] if has_e else []),
                         key=f"ai_involved_tech_{month_key}",
                     )
                 ai_question = st.text_area(
@@ -1638,7 +1639,7 @@ with tab_schedule:
                         st.error("ORS 測試異常：" + type(exc).__name__)
                 route_days = sorted(scheduled["日期"].astype(str).unique())
                 route_day = st.selectbox("路線日期", route_days, key=f"route_day_{month_key}")
-                route_tech = st.selectbox("路線師傅", list("ABCD"), key=f"route_tech_{month_key}")
+                route_tech = st.selectbox("路線師傅", list("ABCDE" if has_e else "ABCD"), key=f"route_tech_{month_key}")
                 route_rows = scheduled[scheduled["日期"].astype(str) == route_day].fillna("")
                 route_rows = route_rows[(route_rows["師傅"] == route_tech) |
                     (route_rows.get("協作師傅", pd.Series("", index=route_rows.index)) == route_tech)]
@@ -1656,7 +1657,7 @@ with tab_schedule:
                     except Exception as exc:
                         st.error("路線計算異常：" + type(exc).__name__ + "；原班表未變更。")
         st.markdown("#### 🗓️ 整月月曆｜每位師傅一列")
-        st.caption("全部施工都在同一張月曆：星期日到星期六，每週固定 A、B、C、D 各一列；雙人施工列在兩位師傅名下。")
+        st.caption("全部施工都在同一張月曆：星期日到星期六，每週固定 A、B、C、D 各一列，E 有施工才顯示；雙人施工列在兩位師傅名下。")
         month_html = build_month_wall_calendar(month, scheduled, len(pending))
         st.download_button(
             "📄 下載整月月曆（全體師傅同一張｜A3 橫式）",
@@ -1756,14 +1757,14 @@ with tab_schedule:
                 st.error(f"儲存失敗：{exc}")
 
         st.markdown("#### 班表明細｜直接編輯")
-        st.caption("直接修改表格，按儲存後月曆與下載檔同步更新。勾選移至待排可取消本次施工，不會刪除客戶資料。")
+        st.caption("直接修改表格，按儲存後月曆與下載檔同步更新。E 為老闆手動支援，不參與自動排班。勾選移至待排可取消本次施工，不會刪除客戶資料。")
         if not scheduled.empty:
             day_options = ["整月"] + sorted(scheduled["日期"].dropna().astype(str).unique().tolist())
             filter_day, filter_tech = st.columns([2, 1])
             with filter_day:
                 selected_day = st.selectbox("查看日期", day_options, key=f"manual_day_{month_key}")
             with filter_tech:
-                selected_tech = st.selectbox("查看師傅", ["全部", "A", "B", "C", "D"],
+                selected_tech = st.selectbox("查看師傅", ["全部", "A", "B", "C", "D"] + (["E"] if has_e else []),
                                              key=f"manual_tech_{month_key}")
             visible = scheduled if selected_day == "整月" else scheduled[
                 scheduled["日期"].astype(str) == selected_day]
@@ -1782,8 +1783,8 @@ with tab_schedule:
                         hide_index=True, key=editor_key,
                         disabled=[c for c in display.columns if c not in editable_cols + ["移至待排"]],
                         column_config={
-                            "師傅": st.column_config.SelectboxColumn("師傅", options=list("ABCD"), required=True),
-                            "協作師傅": st.column_config.SelectboxColumn("協作師傅", options=[""] + list("ABCD")),
+                            "師傅": st.column_config.SelectboxColumn("師傅", options=list("ABCDE"), required=True),
+                            "協作師傅": st.column_config.SelectboxColumn("協作師傅", options=[""] + list("ABCDE")),
                             "移至待排": st.column_config.CheckboxColumn("移至待排", default=False),
                         },
                     )
@@ -1835,8 +1836,8 @@ with tab_schedule:
                     add_day = st.date_input("施工日期", value=month,
                                             min_value=month,
                                             max_value=date(month.year, month.month, monthrange(month.year, month.month)[1]))
-                    add_tech = st.selectbox("師傅", list("ABCD"))
-                    add_assistant = st.selectbox("協作師傅", [""] + list("ABCD"))
+                    add_tech = st.selectbox("師傅", list("ABCDE"), format_func=lambda x: "E（老闆・手動支援）" if x == "E" else x)
+                    add_assistant = st.selectbox("協作師傅", [""] + list("ABCDE"), format_func=lambda x: "E（老闆・手動支援）" if x == "E" else x)
                     add_start = st.time_input("開始時間", value=time(8, 0), step=300)
                     add_end = st.time_input("結束時間", value=time(9, 0), step=300)
                     add_visit = st.number_input("第幾次", min_value=1, value=int(next_visit), step=1)
