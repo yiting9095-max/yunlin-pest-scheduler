@@ -6,6 +6,7 @@ from itertools import combinations
 import pandas as pd
 import streamlit as st
 from calendar_view import validate_schedule, show_calendar
+from quick_visit_edit import matches_saved_snapshot, show_quick_visit_editor, show_quick_visit_receipt
 from schedule_store import configured, load_month, save_month, list_months, load_customers, upsert_customers, api
 from schedule_repair import rescue_pending, pending_reason
 from schedule_fallback import shift_unplaced_pairs
@@ -1457,9 +1458,111 @@ with tab_generate:
             except Exception as exc:
                 st.error("儲存失敗：" + str(exc))
 
+raw_scheduled, pending = st.session_state.get("schedule_result", (pd.DataFrame(), pd.DataFrame()))
+scheduled = raw_scheduled
+if "schedule_result" in st.session_state:
+    week_limits = {}
+    paired_week_limits = {}
+    for record in saved_customers:
+        details = record.get("details") or {}
+        weeks, week_error = parse_limited_weeks(details.get("特殊限制／備註", ""))
+        if frequency(details.get("施工頻率", "")) == 2 and not weeks and not week_error:
+            weeks = {1, 3}
+        if weeks and not week_error:
+            customer_name = str(details.get("客戶／案場") or record["customer_key"]).strip()
+            week_limits[customer_name] = weeks
+            visits = frequency(details.get("施工頻率", ""))
+            if visits > 1:
+                base = visit_week_limits(weeks, visits, month)
+                alternate = shifted_visit_week_limits(weeks, visits, month)
+                for visit_num, allowed_weeks in enumerate(base, start=1):
+                    if alternate:
+                        # Each visit can use its original or shifted
+                        # week, but the two visits must move together.
+                        allowed_weeks = allowed_weeks | alternate[visit_num - 1]
+                    week_limits[(customer_name, visit_num)] = allowed_weeks
+                if alternate:
+                    paired_week_limits[customer_name] = {(1, 3), (2, 4)}
+    # Manual edits affect only this month's saved schedule.
+    import hashlib
+    import re
+    from collections import Counter
+    fields = ["日期", "師傅", "協作師傅", "開始", "結束", "區域", "店家", "第幾次"]
+    scheduled = raw_scheduled.reset_index(drop=True).copy()
+    for field in fields:
+        if field not in scheduled.columns:
+            scheduled[field] = ""
+    scheduled["協作師傅"] = scheduled["協作師傅"].fillna("")
+    revision = hashlib.sha256(scheduled.to_json(force_ascii=False).encode("utf-8")).hexdigest()[:16]
+    customer_records = {
+        str(r["customer_key"]): r.get("details") or {}
+        for r in saved_customers
+    }
+
+    def visit_key(row):
+        try:
+            visit = int(float(row.get("第幾次", 0)))
+        except (ValueError, TypeError):
+            visit = 0
+        return (str(row.get("店家", "")).strip(), visit)
+
+    def persist_manual(candidate, next_pending, receipt=None):
+        candidate = candidate.reset_index(drop=True)
+        if not candidate.empty and not candidate["日期"].astype(str).str.fullmatch(
+                f"{month:%Y-%m}-[0-9]{{2}}", na=False).all():
+            st.error("施工日期必須在目前班表月份內。")
+            return
+        # Existing auto-generated warnings must not prevent unrelated repairs.
+        # Newly introduced warnings still block the save.
+        def normalized(issue):
+            return re.sub(r"^第 \d+ 列：", "", issue)
+        old_issues = validate_schedule(scheduled, leave, buffer, max_jobs,
+                                       day_end_minutes, week_limits, paired_week_limits)
+        new_issues = validate_schedule(candidate, leave, buffer, max_jobs,
+                                       day_end_minutes, week_limits, paired_week_limits)
+        remaining = Counter(normalized(x) for x in old_issues)
+        introduced = []
+        for issue in new_issues:
+            key = normalized(issue)
+            if remaining[key] > 0:
+                remaining[key] -= 1
+            else:
+                introduced.append(issue)
+        if introduced:
+            st.error("發現新增排班衝突，未儲存修改。")
+            for issue in introduced[:50]:
+                st.write("• " + issue)
+            return
+        if not configured():
+            st.warning("尚未設定資料庫，修改無法永久保存。")
+            return
+        try:
+            candidate = candidate.sort_values(["日期", "師傅", "開始"]).reset_index(drop=True)
+            if receipt is not None:
+                latest = load_month(month_key)
+                if latest is None or not matches_saved_snapshot(latest, raw_scheduled, pending):
+                    st.error("這個月份的正式班表已變更，沒有儲存。請重新整理頁面，再選一次要修改的趟次。")
+                    return
+            save_month(month_key, candidate, next_pending)
+            st.session_state["schedule_result"] = (candidate.copy(), next_pending.copy())
+            st.session_state["unified_saved_month"] = month_key
+            st.session_state.pop("quick_visit_receipt", None)
+            if receipt is not None:
+                st.session_state.pop(f"quick_visit_preview_{month_key}", None)
+                st.session_state.pop(f"quick_visit_resume_{month_key}", None)
+                st.session_state[f"manual_day_{month_key}"] = receipt["after"]["日期"]
+                st.session_state[f"manual_tech_{month_key}"] = "全部"
+                st.session_state[f"manual_shop_{month_key}"] = ""
+                st.session_state["quick_visit_receipt"] = (month_key, receipt)
+        except Exception as exc:
+            st.error(f"儲存失敗：{exc}")
+            return
+        st.rerun()
+
+
 with tab_search:
     st.subheader("搜尋店家")
-    scheduled, pending = st.session_state.get("schedule_result", (pd.DataFrame(), pd.DataFrame()))
+    show_quick_visit_receipt(month_key, "search")
     search_shop = st.text_input("輸入店家名稱（可輸入部分名稱）", key="shop_search", placeholder="例如：全聯")
     search_all_months = st.checkbox("包含其他已儲存月份", value=True, key="shop_search_all")
     if search_shop.strip():
@@ -1500,6 +1603,11 @@ with tab_search:
             display_cols = [c for c in ["店家", "排班月份", "日期", "開始", "結束", "師傅", "協作師傅", "區域", "第幾次"] if c in found.columns]
             sort_cols = [c for c in ["日期", "開始"] if c in found.columns]
             shown = found[display_cols]
+            current_rows = find_shop_rows(scheduled, keyword)
+            if not current_rows.empty and "schedule_result" in st.session_state:
+                show_quick_visit_editor(current_rows, scheduled, pending, month, revision, persist_manual)
+            elif not found.empty:
+                st.caption("如要修改其他月份，先切到該月份，再搜尋要改的店家。")
             st.dataframe(shown.sort_values(sort_cols) if sort_cols else shown, use_container_width=True, hide_index=True)
         if not pending_found.empty:
             st.warning(f"另有 {len(pending_found)} 筆待排／待確認")
@@ -1558,7 +1666,11 @@ with tab_schedule:
     if "schedule_result" not in st.session_state:
         st.info("這個月份還沒有班表。請切換到「重新排班」建立，或從左側歷史月份查看。")
     else:
-        scheduled, pending = st.session_state["schedule_result"]
+        show_quick_visit_receipt(month_key, "schedule")
+        if st.session_state.get("unified_saved_month") == month_key:
+            if not st.session_state.get("quick_visit_receipt"):
+                st.success("班表修改已儲存，月曆已更新。")
+            del st.session_state["unified_saved_month"]
         metrics = st.columns(3)
         metrics[0].metric("已排工作", f"{len(scheduled)} 趟")
         metrics[1].metric("待排／待確認", f"{len(pending)} 趟")
@@ -1701,96 +1813,9 @@ with tab_schedule:
             mime="text/html",
             key=f"download_wall_calendar_{month_key}",
         )
-        with st.expander("🔎 放大預覽整月月曆（師傅分列）", expanded=True):
+        with st.expander("🔎 放大預覽整月月曆（師傅分列）", expanded=False):
             st.caption("已放大字體與每日格子；案件較多時，可在該師傅的日期格內上下捲動。")
             st.components.v1.html(month_html, height=1510, scrolling=True)
-        week_limits = {}
-        paired_week_limits = {}
-        for record in saved_customers:
-            details = record.get("details") or {}
-            weeks, week_error = parse_limited_weeks(details.get("特殊限制／備註", ""))
-            if frequency(details.get("施工頻率", "")) == 2 and not weeks and not week_error:
-                weeks = {1, 3}
-            if weeks and not week_error:
-                customer_name = str(details.get("客戶／案場") or record["customer_key"]).strip()
-                week_limits[customer_name] = weeks
-                visits = frequency(details.get("施工頻率", ""))
-                if visits > 1:
-                    base = visit_week_limits(weeks, visits, month)
-                    alternate = shifted_visit_week_limits(weeks, visits, month)
-                    for visit_num, allowed_weeks in enumerate(base, start=1):
-                        if alternate:
-                            # Each visit can use its original or shifted
-                            # week, but the two visits must move together.
-                            allowed_weeks = allowed_weeks | alternate[visit_num - 1]
-                        week_limits[(customer_name, visit_num)] = allowed_weeks
-                    if alternate:
-                        paired_week_limits[customer_name] = {(1, 3), (2, 4)}
-        if st.session_state.get("unified_saved_month") == month_key:
-            st.success("班表修改已儲存")
-            del st.session_state["unified_saved_month"]
-        # Manual edits affect only this month's saved schedule.
-        import hashlib
-        import re
-        from collections import Counter
-        fields = ["日期", "師傅", "協作師傅", "開始", "結束", "區域", "店家", "第幾次"]
-        scheduled = scheduled.reset_index(drop=True).copy()
-        for field in fields:
-            if field not in scheduled.columns:
-                scheduled[field] = ""
-        scheduled["協作師傅"] = scheduled["協作師傅"].fillna("")
-        revision = hashlib.sha256(scheduled.to_json(force_ascii=False).encode("utf-8")).hexdigest()[:16]
-        customer_records = {
-            str(r["customer_key"]): r.get("details") or {}
-            for r in saved_customers
-        }
-
-        def visit_key(row):
-            try:
-                visit = int(float(row.get("第幾次", 0)))
-            except (ValueError, TypeError):
-                visit = 0
-            return (str(row.get("店家", "")).strip(), visit)
-
-        def persist_manual(candidate, next_pending):
-            candidate = candidate.reset_index(drop=True)
-            if not candidate.empty and not candidate["日期"].astype(str).str.fullmatch(
-                    f"{month:%Y-%m}-[0-9]{{2}}", na=False).all():
-                st.error("施工日期必須在目前班表月份內。")
-                return
-            # Existing auto-generated warnings must not prevent unrelated repairs.
-            # Newly introduced warnings still block the save.
-            def normalized(issue):
-                return re.sub(r"^第 \\d+ 列：", "", issue)
-            old_issues = validate_schedule(scheduled, leave, buffer, max_jobs,
-                                           day_end_minutes, week_limits, paired_week_limits)
-            new_issues = validate_schedule(candidate, leave, buffer, max_jobs,
-                                           day_end_minutes, week_limits, paired_week_limits)
-            remaining = Counter(normalized(x) for x in old_issues)
-            introduced = []
-            for issue in new_issues:
-                key = normalized(issue)
-                if remaining[key] > 0:
-                    remaining[key] -= 1
-                else:
-                    introduced.append(issue)
-            if introduced:
-                st.error("發現新增排班衝突，未儲存修改。")
-                for issue in introduced[:50]:
-                    st.write("• " + issue)
-                return
-            if not configured():
-                st.warning("尚未設定資料庫，修改無法永久保存。")
-                return
-            try:
-                candidate = candidate.sort_values(["日期", "師傅", "開始"]).reset_index(drop=True)
-                save_month(month_key, candidate, next_pending)
-                st.session_state["schedule_result"] = (candidate.copy(), next_pending.copy())
-                st.session_state["unified_saved_month"] = month_key
-                st.rerun()
-            except Exception as exc:
-                st.error(f"儲存失敗：{exc}")
-
         st.markdown("#### 班表明細｜直接編輯")
         st.caption("直接修改表格，按儲存後月曆與下載檔同步更新。E 為老闆，可依月份設定參與自動排班。勾選移至待排可取消本次施工，不會刪除客戶資料。")
         if not scheduled.empty:
@@ -1806,12 +1831,16 @@ with tab_schedule:
             if selected_tech != "全部":
                 visible = visible[(visible["師傅"] == selected_tech) |
                                   (visible["協作師傅"] == selected_tech)]
+            detail_shop = st.text_input("依店名篩選班表明細", key=f"manual_shop_{month_key}")
+            if detail_shop.strip():
+                visible = find_shop_rows(visible, detail_shop)
             display = visible.sort_values(["日期", "開始"]).copy()
             st.caption(f"目前顯示 {len(display)} 趟；日期格式 YYYY-MM-DD，時間格式 HH:MM。")
             if not display.empty:
                 editable_cols = ["日期", "師傅", "協作師傅", "開始", "結束"]
                 display["移至待排"] = False
-                editor_key = f"manual_editor_{month_key}_{selected_day}_{selected_tech}_{revision}"
+                result_key = hashlib.sha256(repr(display.index.tolist()).encode()).hexdigest()[:12]
+                editor_key = f"manual_editor_{month_key}_{selected_day}_{selected_tech}_{revision}_{result_key}"
                 with st.form(editor_key + "_form"):
                     edited = st.data_editor(
                         display, num_rows="fixed", use_container_width=True,
