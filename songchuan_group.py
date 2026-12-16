@@ -28,7 +28,7 @@ def _lunch_possible(intervals):
     return 870 - cursor >= 30
 
 
-def plan_songchuan_day(jobs, dates, days_off, end_minutes=1020, max_jobs=10):
+def plan_songchuan_day(jobs, dates, days_off, end_minutes=1020, max_jobs=10, active_techs="ABCD"):
     """Return [(job, day, (tech1, tech2), begin, finish)] or None.
 
     Never allocate more than two distinct technicians across the entire group.
@@ -49,7 +49,7 @@ def plan_songchuan_day(jobs, dates, days_off, end_minutes=1020, max_jobs=10):
                not job["earliest"] <= day.day <= job["latest"] or
                not week_allowed(job, day) for job in ordered):
             continue
-        available = [tech for tech in "ABCD"
+        available = [tech for tech in active_techs
                      if day.isoformat() not in days_off.get(tech, set())]
         # Prefer the established A+C campus crew when both are available.
         for pair in sorted(combinations(available, 2),
