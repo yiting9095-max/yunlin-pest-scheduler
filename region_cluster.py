@@ -23,7 +23,7 @@ from customer_constraints import customer_start_options, effective_weekdays
 from route_preferences import area_relation, fixed_route_weekday, normalized_area, route_pair_rank
 from songchuan_group import is_songchuan
 from team_rules import required_staff, team_members
-from week_restrictions import week_matches
+from week_restrictions import week_matches, week_of_month
 
 BLOCKED_DATES = {date(2027, 1, 1)} | {
     date(2027, 2, 4) + timedelta(days=i) for i in range(6)
@@ -201,6 +201,26 @@ def _can_place(state, idx, new_row, replacements, ctx):
     allowed = limits.get((name, visit), limits.get(name))
     if allowed and not week_matches(allowed, day):
         return False
+    # Monthly-twice customers move as a pair: weeks (1, 3) or (2, 4).
+    # Moving only one visit into the other plan (e.g. week 2 -> week 1
+    # while visit 2 stays in week 4) must never be proposed, because
+    # save-time validation rejects the whole clustering batch.
+    plans = ctx.get("paired_week_limits", {}).get(name)
+    if plans and visit in (1, 2):
+        weeks = {visit: week_of_month(day)}
+        for j, other in enumerate(state.rows):
+            if j == idx or str(other.get("店家", "")).strip() != name:
+                continue
+            try:
+                other_visit = int(float(other.get("第幾次", 1)))
+            except (ValueError, TypeError):
+                continue
+            if other_visit in (1, 2) and other_visit not in weeks:
+                other_day = _day(replacements.get(j, other))
+                if other_day is not None:
+                    weeks[other_visit] = week_of_month(other_day)
+        if 1 in weeks and 2 in weeks and (weeks[1], weeks[2]) not in plans:
+            return False
     original_day = _day(row)
     for j, other in enumerate(state.rows):
         if j == idx or str(other.get("店家", "")).strip() != name:
@@ -291,7 +311,7 @@ def _movable(row):
 
 def propose_region_clustering(rows, customers=None, leave=None, travel=30,
                               max_jobs=10, end_minutes=1140, week_limits=None,
-                              max_moves=60):
+                              paired_week_limits=None, max_moves=60):
     """Return (new_rows, changes, score_before, score_after).
 
     rows/customers use the saved-schedule / customer-detail dict shapes.
@@ -303,6 +323,7 @@ def propose_region_clustering(rows, customers=None, leave=None, travel=30,
     ctx = {
         "leave": leave or {}, "travel": travel, "max_jobs": max_jobs,
         "end_minutes": end_minutes, "week_limits": week_limits or {},
+        "paired_week_limits": paired_week_limits or {},
         "rules": {i: _customer_rules(r, customers or {}, end_minutes)
                   for i, r in enumerate(rows)},
     }

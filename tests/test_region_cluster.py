@@ -90,6 +90,33 @@ class RegionClusterTests(unittest.TestCase):
         _, changes, _, _ = propose_region_clustering(rows, customers)
         self.assertNotIn("松川精密一廠", [c["店家"] for c in changes])
 
+    def test_monthly_twice_pair_is_never_split(self):
+        # Regression (虎貳食堂): visit 1 in week 2 and visit 2 in week 4
+        # is a valid pair.  Clustering must not move only visit 1 into
+        # week 1, which save-time validation rejects for the whole batch.
+        rows = [
+            visit("虎貳食堂", "虎尾", "2027-02-11", tech="A",
+                  start="15:45", end="16:25", number=1),
+            visit("斗六乙店", "斗六", "2027-02-11", tech="A",
+                  start="08:00", end="09:00"),
+            visit("虎尾丙店", "虎尾", "2027-02-01", tech="C",
+                  start="08:00", end="09:00"),
+            visit("虎尾丁店", "虎尾", "2027-02-01", tech="C",
+                  start="09:30", end="10:30"),
+            visit("虎貳食堂", "虎尾", "2027-02-23", tech="B",
+                  start="15:15", end="15:55", number=2),
+        ]
+        customers = {r["店家"]: customer() for r in rows}
+        customers["虎貳食堂"] = customer(time="14:00以後", note="下午14點後施工")
+        week_limits = {("虎貳食堂", 1): {1, 2}, ("虎貳食堂", 2): {3, 4}}
+        paired = {"虎貳食堂": {(1, 3), (2, 4)}}
+        new, changes, _, _ = propose_region_clustering(
+            rows, customers, week_limits=week_limits,
+            paired_week_limits=paired)
+        self.assertNotIn("虎貳食堂", [c["店家"] for c in changes])
+        dates = [r["日期"] for r in new if r["店家"] == "虎貳食堂"]
+        self.assertEqual(dates, ["2027-02-11", "2027-02-23"])
+
 
 if __name__ == "__main__":
     unittest.main()
