@@ -19,6 +19,7 @@ top of the existing February (or any month) schedule, not a new schedule.
 """
 from datetime import date, timedelta
 
+from jan_template import jan_penalty
 from customer_constraints import customer_start_options, effective_weekdays
 from route_preferences import area_relation, fixed_route_weekday, normalized_area, route_pair_rank
 from songchuan_group import is_songchuan
@@ -89,6 +90,10 @@ def _tech_day_score(day_rows):
         if n == 1 and others and all(
                 route_pair_rank(area, other) >= 4 for other in others):
             score += 120.0
+    for r in ordered:
+        day = _day(r)
+        if day:
+            score += jan_penalty(r.get("店家", ""), day.weekday(), _minutes(r["開始"]))
     finish = max(_minutes(r["結束"]) for r in ordered)
     score += 0.5 * max(0, finish - 1020)          # overtime past 17:00
     work = sum(_minutes(r["結束"]) - _minutes(r["開始"]) for r in ordered)
@@ -392,7 +397,9 @@ def propose_region_clustering(rows, customers=None, leave=None, travel=30,
                     continue
                 if day == origin[0] and lead in team_members(row):
                     continue
-                if not any(_area(rows[j]) == area for j in idxs if j != idx):
+                if not any(_area(rows[j]) == area for j in idxs if j != idx) \
+                        and jan_penalty(row.get("店家", ""), day.weekday(),
+                                        _minutes(row["開始"])) >= 90:
                     continue
                 if _lone_far_target(rows, idxs, area, idx):
                     continue

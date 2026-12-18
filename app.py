@@ -1710,7 +1710,7 @@ with tab_schedule:
                             scheduled.to_dict("records"), details_customers,
                             leave=leave, travel=buffer, max_jobs=max_jobs,
                             end_minutes=day_end_minutes, week_limits=week_limits,
-                            paired_week_limits=paired_week_limits)
+                            paired_week_limits=paired_week_limits, max_moves=250)
                 st.session_state[cluster_key] = {
                     "revision": revision,
                     "candidate": pd.DataFrame(clustered, columns=scheduled.columns),
