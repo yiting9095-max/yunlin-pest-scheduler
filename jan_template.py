@@ -357,5 +357,7 @@ def jan_penalty(name, weekday, begin_minutes):
     score = 0.0 if weekday in weekdays else 90.0
     def mins(t):
         h, m = map(int, t.split(":")); return h * 60 + m
-    score += min(abs(begin_minutes - mins(t)) for t in times) / 6.0
+    valid = [t for t in times if re.match(r'^\d{1,2}:\d{2}$', t)]
+    if valid:
+        score += min(abs(begin_minutes - mins(t)) for t in valid) / 6.0
     return score
