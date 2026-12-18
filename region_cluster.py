@@ -79,6 +79,9 @@ def _tech_day_score(day_rows):
     for left, right in zip(areas, areas[1:]):
         rank = route_pair_rank(left, right)
         score += {0: 0, 1: 15, 2: 30}.get(rank, 80)
+    # Lone far-area visits (one Chiayi shop on a Changhua day) are the
+    # pattern users flag first; penalise them heavily so clustering
+    # removes them whenever a same-area day can take the visit.
     from collections import Counter
     tally = Counter(a for a in areas if a)
     for area, n in tally.items():
@@ -316,6 +319,20 @@ def _movable(row):
         and _day(row) is not None and bool(_area(row)) and bool(team_members(row))
 
 
+def _lone_far_target(rows, idxs, area, exclude):
+    """True when `area` is a lone far minority on the target tech-day.
+
+    Joining such a day only pads the count (e.g. a second Chiayi shop on
+    a Changhua day that already has one stranded Chiayi shop); the day
+    stays mixed, which is exactly the pattern users reject.
+    """
+    areas = [_area(rows[j]) for j in idxs if j != exclude]
+    same = sum(1 for a in areas if a == area)
+    others = {a for a in areas if a and a != area}
+    return (same == 1 and bool(others)
+            and all(route_pair_rank(area, other) >= 4 for other in others))
+
+
 def propose_region_clustering(rows, customers=None, leave=None, travel=30,
                               max_jobs=10, end_minutes=1140, week_limits=None,
                               paired_week_limits=None, max_moves=60):
@@ -377,6 +394,8 @@ def propose_region_clustering(rows, customers=None, leave=None, travel=30,
                     continue
                 if not any(_area(rows[j]) == area for j in idxs if j != idx):
                     continue
+                if _lone_far_target(rows, idxs, area, idx):
+                    continue
                 for begin in _start_candidates(state, idx, day, lead, ctx):
                     candidate = _moved_row(row, day, lead, begin)
                     replacements = {idx: candidate}
@@ -420,6 +439,11 @@ def _swap_pass(rows, ctx, moved, record, max_moves):
             areas_a = {_area(rows[j]) for j in state.by_tech_day.get((day_a, lead_a), []) if j != a}
             areas_b = {_area(rows[j]) for j in state.by_tech_day.get((day_b, lead_b), []) if j != b}
             if _area(row_a) not in areas_b or _area(row_b) not in areas_a:
+                continue
+            if (_lone_far_target(rows, state.by_tech_day.get((day_b, lead_b), []),
+                                 _area(row_a), a)
+                    or _lone_far_target(rows, state.by_tech_day.get((day_a, lead_a), []),
+                                        _area(row_b), b)):
                 continue
             best = None
             for begin_a in {_minutes(row_a["開始"]), _minutes(row_b["開始"])}:

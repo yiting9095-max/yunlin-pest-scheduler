@@ -119,6 +119,22 @@ class RegionClusterTests(unittest.TestCase):
         dates = [r["日期"] for r in new if r["店家"] == "虎貳食堂"]
         self.assertEqual(dates, ["2027-02-11", "2027-02-23"])
 
+    def test_never_pads_a_lone_far_area_day(self):
+        # Regression: a second Chiayi shop must not be moved onto a
+        # Changhua day just because one stranded Chiayi shop is there.
+        rows = [
+            visit("中油大樓", "嘉義", "2027-02-01", start="08:30", end="09:10"),
+            visit("森一極燒烤", "彰化", "2027-02-01", start="11:00", end="11:40"),
+            visit("員林芸彰", "彰化", "2027-02-01", start="14:00", end="14:40"),
+            visit("嘉義偶鵝嚐嚐", "嘉義", "2027-02-03", tech="B",
+                  start="15:15", end="15:55"),
+            visit("嘉義乙店", "嘉義", "2027-02-03", tech="B",
+                  start="08:00", end="09:00"),
+        ]
+        customers = {r["店家"]: customer() for r in rows}
+        new, changes, _, _ = propose_region_clustering(rows, customers)
+        self.assertNotIn("嘉義偶鵝嚐嚐", [c["店家"] for c in changes])
+
 
 if __name__ == "__main__":
     unittest.main()
