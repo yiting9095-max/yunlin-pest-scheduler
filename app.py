@@ -18,7 +18,7 @@ from month_wall_calendar import build_month_wall_calendar, calendar_filename
 from schedule_ai_advisor import build_advice_context, request_schedule_advice
 from route_preferences import (normalized_area, area_relation, route_fit,
                                route_day_preference, fixed_route_weekday,
-                               route_guidance_rows)
+                               route_guidance_rows, lone_far_visits)
 from cross_month import (continuous_months, month_distance, cross_month_info,
                          annual_months_from_note, explicit_roc_months)
 from songchuan_group import is_songchuan, plan_songchuan_day
@@ -417,10 +417,11 @@ def allocate(df, start, travel, limit, days_off, end_minutes=1140, include_e=Fal
     best = None
     for strategy in range(3 if start.month == 2 else 1):
         result = _allocate_once(df, start, travel, limit, days_off, end_minutes, strategy, include_e)
-        if best is None or (len(result[1]), -len(result[0])) < (len(best[1]), -len(best[0])):
+        def quality(item):
+            rows = item[0].to_dict("records") if not item[0].empty else []
+            return (len(item[1]), lone_far_visits(rows), -len(item[0]))
+        if best is None or quality(result) < quality(best):
             best = result
-        if len(best[1]) == 0:
-            break
     return best
 
 

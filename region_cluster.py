@@ -79,6 +79,13 @@ def _tech_day_score(day_rows):
     for left, right in zip(areas, areas[1:]):
         rank = route_pair_rank(left, right)
         score += {0: 0, 1: 15, 2: 30}.get(rank, 80)
+    from collections import Counter
+    tally = Counter(a for a in areas if a)
+    for area, n in tally.items():
+        others = [a for a in tally if a != area]
+        if n == 1 and others and all(
+                route_pair_rank(area, other) >= 4 for other in others):
+            score += 120.0
     finish = max(_minutes(r["結束"]) for r in ordered)
     score += 0.5 * max(0, finish - 1020)          # overtime past 17:00
     work = sum(_minutes(r["結束"]) - _minutes(r["開始"]) for r in ordered)

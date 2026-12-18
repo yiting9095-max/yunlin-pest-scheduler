@@ -5,6 +5,7 @@ from datetime import date
 from route_preferences import (
     normalized_area, area_relation, route_pair_rank, route_fit,
     route_day_preference, fixed_route_weekday, route_guidance_rows,
+    lone_far_visits,
 )
 
 
@@ -58,6 +59,23 @@ class RoutePreferencesTests(unittest.TestCase):
         self.assertEqual(route_fit("土庫", appointments, 600, 660), (1, 1, 1))
         self.assertEqual(route_fit("虎尾", appointments, 600, 660), (0, 0, 0))
         self.assertEqual(route_fit("虎尾", [], 480, 540), (3, 0, 0))
+
+    def test_lone_far_area_visit_ranks_worst(self):
+        changhua_day = [{"area": "彰化", "begin": 660, "finish": 700},
+                        {"area": "彰化", "begin": 840, "finish": 880}]
+        self.assertEqual(route_fit("嘉義", changhua_day, 510, 550)[0], 5)
+        chiayi_day = [{"area": "嘉義", "begin": 600, "finish": 640}]
+        self.assertEqual(route_fit("嘉義", chiayi_day, 510, 550)[0], 0)
+
+    def test_lone_far_visits_counts_only_isolated_far_shops(self):
+        rows = [
+            {"日期": "2027-02-01", "師傅": "A", "區域": "嘉義"},
+            {"日期": "2027-02-01", "師傅": "A", "區域": "彰化"},
+            {"日期": "2027-02-01", "師傅": "A", "區域": "彰化"},
+            {"日期": "2027-02-02", "師傅": "B", "區域": "虎尾"},
+            {"日期": "2027-02-02", "師傅": "B", "區域": "土庫"},
+        ]
+        self.assertEqual(lone_far_visits(rows), 1)
 
     def test_fixed_weekday_and_soft_monday_anchor(self):
         self.assertEqual(fixed_route_weekday("北港鬥牛牛排館", "北港"), 1)

@@ -43,7 +43,9 @@ class RegionClusterTests(unittest.TestCase):
         customers = {r["店家"]: customer() for r in rows}
         customers["崙背甲店"] = customer(weekdays="週一")
         new, changes, _, _ = propose_region_clustering(rows, customers)
-        self.assertEqual(changes, [])
+        # The restricted shop itself must never move to Tuesday; clustering
+        # may instead bring the unrestricted Lunbei shop to it on Monday.
+        self.assertNotIn("崙背甲店", [c["店家"] for c in changes])
         self.assertEqual(new[0]["日期"], "2027-02-01")
 
     def test_fixed_start_time_and_designated_tech_preserved(self):

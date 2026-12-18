@@ -170,7 +170,41 @@ def route_fit(area, appointments, begin, finish):
     neighbors = ordered[max(0, pos - 1):pos] + ordered[pos + 1:pos + 2]
     if neighbors:
         rank = max(route_pair_rank(area, other) for _, other in neighbors)
+    # A lone far-area visit (e.g. one Chiayi shop on a Changhua day, or one
+    # Tainan shop on a Yunlin day) is the pattern users flag as obviously
+    # wrong, so rank it worse than any ordinary cross-area placement.
+    if rank >= 4 and not same_area and not nearby_other:
+        rank = 5
     return rank, halfday_penalty, transitions
+
+
+def lone_far_visits(rows):
+    """Count visits alone in their area on a tech-day, far from the rest.
+
+    rows are schedule dicts with 日期/師傅/協作師傅/區域. Used to choose
+    between allocation strategies: fewer lone far-area visits wins.
+    """
+    from collections import Counter, defaultdict
+
+    days = defaultdict(list)
+    for row in rows:
+        techs = [str(row.get("師傅", "")).strip()]
+        assistant = str(row.get("協作師傅", "") or "").strip()
+        if assistant and assistant.lower() not in ("nan", "none"):
+            techs.append(assistant)
+        for tech in techs:
+            if tech:
+                days[(str(row.get("日期", ""))[:10], tech)].append(
+                    normalized_area(row.get("區域", "")))
+    count = 0
+    for areas in days.values():
+        tally = Counter(a for a in areas if a)
+        for area, n in tally.items():
+            others = [a for a in tally if a != area]
+            if n == 1 and others and all(
+                    route_pair_rank(area, other) >= 4 for other in others):
+                count += 1
+    return count
 
 
 def route_day_preference(area, day, shop_name=""):
