@@ -239,6 +239,10 @@ def _can_place(state, idx, new_row, replacements, ctx):
         other_day = _day(replacements.get(j, other))
         if other_day == day:
             return False
+        if (plans and other_day and
+                (week_of_month(day) == 5 or week_of_month(other_day) == 5)
+                and abs((day - other_day).days) < 10):
+            return False
         if (original_day and _day(other)
                 and abs((original_day - _day(other)).days) >= 7
                 and abs((day - other_day).days) < 7):
@@ -469,3 +473,4 @@ def _swap_pass(rows, ctx, moved, record, max_moves):
                 state = _State(rows)
                 break
     return improved_any
+
