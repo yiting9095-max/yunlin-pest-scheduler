@@ -3,7 +3,7 @@
 Never evicts an existing appointment unless that appointment can be rebooked
 inside its original constraints. A failed attempt restores the exact state.
 """
-from week_restrictions import week_allowed, month_last_week
+from week_restrictions import week_allowed, month_last_week, visit_spacing_ok
 
 
 def _gap(area_a, area_b, travel, area_relation):
@@ -31,7 +31,8 @@ def _fits(job, day, tech, begin, appointments, days_off, travel, limit,
             or len(appointments) >= limit
             or begin < job.get("open_from", 480)
             or finish > min(end_minutes, job.get("open_until", end_minutes))
-            or (job["pref"] is not None and begin != job["pref"])):
+            or (job.get("start_options") is not None and begin not in job["start_options"])
+            or (job.get("start_options") is None and job["pref"] is not None and begin != job["pref"])):
         return False
     for other in appointments:
         if other["job"]["name"] == job["name"]:
@@ -46,7 +47,8 @@ def _fits(job, day, tech, begin, appointments, days_off, travel, limit,
 def _new_slot(job, origin_day, dates, occupied, days_off, travel, limit,
               area_relation, lunch_possible, end_minutes=1020):
     for day in sorted(dates, key=lambda d: (abs((d - origin_day).days), d)):
-        if (not job["earliest"] <= day.day <= job["latest"]
+        if (not visit_spacing_ok(job, day, occupied)
+                or not job["earliest"] <= day.day <= job["latest"]
                 or not week_allowed(job, day)
                 or day.weekday() not in job["permitted"]):
             continue
@@ -110,7 +112,7 @@ def rescue_pending(unplaced, occupied, scheduled, dates, days_off, travel, limit
                     if blocker["job"].get("min_staff", 1) > 1:
                         continue
                     appointments.remove(blocker)
-                    if not _fits(job, day, tech, begin, appointments, days_off, travel,
+                    if not visit_spacing_ok(job, day, occupied) or not _fits(job, day, tech, begin, appointments, days_off, travel,
                                  limit, area_relation, lunch_possible, end_minutes):
                         appointments.append(blocker)
                         continue
@@ -177,3 +179,4 @@ def pending_reason(job, dates, occupied, days_off, limit, end_minutes=1020):
         return "每日案件數已達上限", "請增加可施工日或重新分配工作量"
     return ("施工時段、交通緩衝或午休衝突",
             "已嘗試移動一筆既有案件；仍無合適位置，請檢查固定時間與交通緩衝")
+
