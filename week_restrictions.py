@@ -154,7 +154,7 @@ def first_week_has_weekday(month):
     return calendar.monthrange(month.year, month.month)[0] < 5
 
 
-def visit_week_limits(weeks, count, month):
+def visit_week_limits(weeks, count, month, *, explicit=False):
     """Assign monthly visits to designated Monday–Sunday calendar weeks.
 
     For exactly two visits limited to weeks 1 and 3, shift BOTH visits
@@ -168,7 +168,7 @@ def visit_week_limits(weeks, count, month):
         month_last_week(month) if week == LAST_WEEK else week
         for week in weeks
     }
-    if count == 2 and resolved == {1, 3} and not first_week_has_weekday(month):
+    if not explicit and count == 2 and resolved == {1, 3} and not first_week_has_weekday(month):
         return [{2}, {4}]
     if count > 1 and len(resolved) == count:
         return [{week} for week in sorted(resolved)]
@@ -204,3 +204,27 @@ def describe_weeks(weeks):
 
 def week_allowed(job, day):
     return week_matches(job.get("weeks"), day)
+
+
+def preferred_pair_weeks(month, dates):
+    """Soft preference only; use actual available business days, not calendar weekdays."""
+    available = {week_of_month(day) for day in dates}
+    for pair in ((1, 3), (2, 4), (3, 5), (4, 6)):
+        if set(pair) <= available:
+            return pair
+    return (None, None)
+
+def visit_spacing_ok(job, day, occupied):
+    """Prevent same-day duplicate visits and enforce chronological gap on flexible pairs."""
+    for (other_day, _), appointments in occupied.items():
+        for item in appointments:
+            other = item["job"]
+            if other is job or other["name"] != job["name"]:
+                continue
+            if other_day == day:
+                return False
+            gap = job.get("min_gap", 0)
+            if gap and (other["visit"] == job["visit"] or
+                        (day - other_day).days * (1 if job["visit"] > other["visit"] else -1) < gap):
+                return False
+    return True

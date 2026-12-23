@@ -8,7 +8,7 @@ import streamlit as st
 from calendar_view import validate_schedule, show_calendar
 from detail_grid_edit import EDITABLE as DETAIL_EDITABLE, prepare_detail_changes
 from quick_visit_edit import matches_saved_snapshot, show_quick_visit_editor, show_quick_visit_receipt
-from schedule_store import configured, load_month, save_month, list_months, load_customers, upsert_customers, api
+from schedule_store import configured, load_month, save_month, save_confirmed_preview, list_months, load_customers, upsert_customers, api
 from schedule_repair import rescue_pending, pending_reason
 from region_cluster import propose_region_clustering
 from schedule_fallback import shift_unplaced_pairs
@@ -23,7 +23,8 @@ from cross_month import (continuous_months, month_distance, cross_month_info,
                          annual_months_from_note, explicit_roc_months)
 from songchuan_group import is_songchuan, plan_songchuan_day
 from week_restrictions import (parse_limited_weeks, week_allowed, visit_week_limits,
-                               shifted_visit_week_limits, month_week_ranges)
+                               shifted_visit_week_limits, month_week_ranges,
+                               preferred_pair_weeks, visit_spacing_ok, week_of_month)
 
 st.set_page_config(
     page_title="耘箖環衛｜智慧排班",
@@ -176,7 +177,7 @@ with st.sidebar:
             st.warning("歷史月份讀取失敗：" + str(exc))
     else:
         st.caption("尚未設定資料庫連線。")
-    st.caption("重新排班會覆蓋該月原班表。")
+    st.caption("重新排班先預覽，確認儲存後才會覆蓋該月原班表。")
 
 # 月份切換保留原本的 session_state key，避免影響歷史班表載入。
 st.caption("選擇月份")
@@ -480,8 +481,7 @@ def _allocate_once(df, start, travel, limit, days_off, end_minutes=1140, strateg
         area = str(row.get("區域", "")).strip()
         weeks, week_error = parse_limited_weeks(row.get("特殊限制／備註", ""))
         explicit_weeks = bool(weeks)
-        if count == 2 and not weeks and not week_error and start.month != 2:
-            weeks = {1, 3}
+        flexible_pair = count == 2 and not explicit_weeks and not week_error
         if week_error:
             pending.append({"店家": name, "原因": "限定週次備註有誤", "建議處理": week_error})
             continue
@@ -533,12 +533,15 @@ def _allocate_once(df, start, travel, limit, days_off, end_minutes=1140, strateg
         techs = [fixed_tech] if fixed_tech in "ABCD" and fixed_tech else list(active_techs)
         # Two monthly visits with "限定第1、3週" normally use weeks 1 and 3.
         # If week 1 contains no weekdays, both visits shift to weeks 2 and 4.
-        per_visit_weeks = visit_week_limits(weeks, count, start)
+        per_visit_weeks = visit_week_limits(weeks, count, start, explicit=explicit_weeks)
+        preferred_weeks = preferred_pair_weeks(start, dates) if flexible_pair else (None, None)
         for visit in range(count):
             if weeks:
                 # Explicit calendar-week limits take precedence over the
                 # approximate date-of-month spacing heuristic.
                 earliest, latest = 1, end
+            elif flexible_pair:
+                earliest, latest = (1, end - 10) if visit == 0 else (11, end)
             else:
                 earliest = 1 + visit * (end // count)
                 latest = end if visit == count - 1 else (visit + 1) * (end // count) + 5
@@ -551,6 +554,8 @@ def _allocate_once(df, start, travel, limit, days_off, end_minutes=1140, strateg
                 "permitted": permitted, "techs": techs, "min_staff": min_staff,
                 "weeks": per_visit_weeks[visit],
                 "explicit_weeks": explicit_weeks,
+                "min_gap": 10 if flexible_pair else 0,
+                "preferred_week": preferred_weeks[visit] if flexible_pair else None,
                 "visit": visit + 1, "earliest": earliest, "latest": latest,
                 "order": order,
             })
@@ -655,8 +660,7 @@ def _allocate_once(df, start, travel, limit, days_off, end_minutes=1140, strateg
                 continue
             # A customer requiring multiple monthly visits should not be
             # visited twice on the same day by different technicians.
-            if any(item["店家"] == job["name"] and item["日期"] == d.isoformat()
-                   for item in scheduled):
+            if not visit_spacing_ok(job, d, occupied):
                 continue
             for team in teams:
                 if any(d.isoformat() in days_off[tech] or
@@ -710,6 +714,7 @@ def _allocate_once(df, start, travel, limit, days_off, end_minutes=1140, strateg
                         sum(1 for tech in team if finish > 1020 and not any(x['finish'] > 1020 for x in occupied[(d, tech)])),
                         max(0, finish - 1020),
                         route_day_preference(job["area"], d, job["name"]),
+                        abs(week_of_month(d) - job["preferred_week"]) if job.get("preferred_week") else 0,
                         sum(same_site_gap(job, occupied[(d, tech)], begin, finish)[0] for tech in team),
                         sum(same_site_gap(job, occupied[(d, tech)], begin, finish)[1] for tech in team),
                         max(r[0] for r in route_scores),
@@ -1050,7 +1055,7 @@ with tab_customers:
                                 for week, first, last in month_week_ranges(month)
                             )
                         )
-                        st.caption("備註寫「限定第1、3週」且每月兩次，優先排第1、3週；若第1週沒有平日，或撞班、師傅休假、客戶時段限制導致原週次排不齊，會嘗試整組順延第2、4週。兩趟都排得進去才會順延，否則保留原班表及待排項目。")
+                        st.caption("客戶明確限定週次不自動順延；無指定週次的每月兩次客戶可彈性安排，至少間隔10天。")
                     submitted = st.form_submit_button(
                         "儲存修改" if selected_record else "新增客戶",
                         type="primary"
@@ -1259,9 +1264,20 @@ with tab_customers:
             st.info("目前沒有符合條件的跨月客戶。")
 
 
+def stage_schedule_preview(frame):
+    try:
+        base = load_month(month_key) if configured() else None
+        result = allocate(frame, month, buffer, max_jobs, leave, day_end_minutes, include_e=include_e)
+        st.session_state["confirm_generated_" + month_key] = False
+        st.session_state["generated_preview_" + month_key] = {
+            "base": base, "result": result}
+        st.success("試排完成，尚未寫入正式班表。")
+    except Exception as exc:
+        st.error("試排失敗：" + str(exc))
+
 with tab_generate:
     st.subheader("重新排班")
-    st.caption("預設使用永久客戶資料庫；需要調整下班時間或休假時，請開啟上方「排班設定」。重新排班會覆蓋該月原班表。")
+    st.caption("預設使用永久客戶資料庫；需要調整下班時間或休假時，請開啟上方「排班設定」。重新排班先預覽，確認儲存後才會覆蓋該月原班表。")
     with st.expander("查看完整排班規則", expanded=False):
         st.write(f"週一至週五預設 08:00 開始施工，客戶指定早班可提早；首案不加通勤緩衝，僅案場間保留交通時間。優先 17:00 前完工；以完成案件為優先，必要時可延長至 {day_end_minutes//60:02d}:{day_end_minutes%60:02d}。11:00–14:30 保留至少 30 分鐘午休。")
         st.write("同區域優先，依指定配線表優先集中同日、同半天；員林優先週一，北港鬥牛牛排館固定週二。路線為偏好，並依完整地址的街道及門牌接近程度優先集中；未取得實際車程時保留原交通緩衝，不會覆蓋客戶施工時段、休假、週次或人力限制。")
@@ -1269,7 +1285,7 @@ with tab_generate:
         st.caption("大埤、小東／新光、竹山＋信義等先作候選；憶滿樓、湖山水庫、永光、古坑休息站、麥寮橋頭／後安、四湖百鴻、口湖三井仍須核對門牌及車程。")
         st.write("鄰近區域暫留至少 45 分鐘、其他跨區至少 90 分鐘。交通緩衝僅為估算，正式派工請核對實際地址；未排入案件列入待排。")
         st.write("益壽國際各案場每次至少兩位師傅；松川精密所有當月據點固定同一天、全程只由同一組兩位師傅依序施工，不得拆成兩組四人。")
-        st.write("限定週次以星期一到星期日計算，每月1日所在週為第1週。每月兩次限定第1、3週時，優先排第1、3週；若第1週沒有平日，直接改排第2、4週；若因撞班、師傅休假、指定時段等限制而無法排齊，補排後會嘗試兩趟整組改到第2、4週。兩趟都能安排才順延，不允許第1、4週或第2、3週混排；仍無法排齊則保留原班表並列待排。")
+        st.write("明確限定週次以星期一至星期日計算，不擅自順延。未指定週次的每月兩次客戶優先隔週，依實際工作日彈性安排（至少間隔10天），可利用第五週。")
         st.write("松川精密廠內各處預留 5 分鐘移動，並保留至少 30 分鐘午休。原建議 08:00–10:00，兩人施工若不足可暫排至 14:00，但超時時段須先向客戶確認；若無法同日完成則列待排。")
     source = st.radio("本次排班資料來源", ["已儲存客戶（不用上傳）", "本次上傳的 Excel"],
                       horizontal=True, index=0 if saved_customers else 1)
@@ -1309,14 +1325,7 @@ with tab_generate:
                 st.dataframe(preview[show_cols], use_container_width=True, hide_index=True)
             if st.button(f"📅 產生 {month:%Y 年 %m 月} 排班（永久客戶資料庫）",
                          type="primary", key="generate_saved_month"):
-                st.session_state.pop("calendar_editor", None)
-                result = allocate(pd.DataFrame(selected_customers), month, buffer, max_jobs, leave, day_end_minutes, include_e=include_e)
-                try:
-                    save_month(month_key, result[0], result[1])
-                    st.session_state["schedule_result"] = result
-                    st.success(f"{month_key} 已儲存：已排 {len(result[0])} 趟、待排 {len(result[1])} 趟。重新試排會覆蓋該月舊版，不影響其他月份。")
-                except Exception as exc:
-                    st.error("排班儲存失敗：" + str(exc))
+                stage_schedule_preview(pd.DataFrame(selected_customers))
         else:
             st.warning("本月沒有符合目前勾選條件的客戶。請檢查客戶施工頻率，或取消「只排每月固定客戶」。")
         if unrecognized_customers:
@@ -1439,27 +1448,41 @@ with tab_generate:
         if source == "已儲存客戶（不用上傳）":
             st.caption("目前選擇永久資料庫，請使用上方「產生本月排班（永久客戶資料庫）」按鈕；Excel 不會取代資料庫名單。")
         if source == "本次上傳的 Excel" and st.button("產生試排班", type="primary"):
-            st.session_state.pop("calendar_editor", None)
-            result = allocate(df_for_schedule, month, buffer, max_jobs, leave, day_end_minutes, include_e=include_e)
-            if configured():
-                try:
-                    save_month(month_key, result[0], result[1])
-                    st.session_state["schedule_result"] = result
-                    st.success("已自動儲存 " + month_key)
-                except Exception as exc:
-                    st.error(f"資料庫儲存失敗：{exc}")
-            else:
-                st.session_state["schedule_result"] = result
+            stage_schedule_preview(df_for_schedule)
     if not files and due and not monthly_only and source != "已儲存客戶（不用上傳）":
         st.info(f"本月有 {len(due)} 家跨月客戶，無須重新上傳 Excel。")
         if st.button("產生跨月客戶試排班"):
-            result = allocate(pd.DataFrame(due), month, buffer, max_jobs, leave, day_end_minutes, include_e=include_e)
+            stage_schedule_preview(pd.DataFrame(due))
+
+    preview_key = "generated_preview_" + month_key
+    draft = st.session_state.get(preview_key)
+    if draft is not None:
+        next_rows, next_pending = draft["result"]
+        base = draft["base"] or {"scheduled": [], "pending": []}
+        st.subheader("試排結果（尚未儲存）")
+        st.write(f"正式已排 {len(base['scheduled'])} → 試排 {len(next_rows)}；"
+                 f"正式待排 {len(base['pending'])} → 試排 {len(next_pending)}。")
+        st.dataframe(next_rows, use_container_width=True, hide_index=True)
+        if not next_pending.empty:
+            st.dataframe(next_pending, use_container_width=True, hide_index=True)
+        if len(next_rows) < len(base["scheduled"]):
+            st.warning("新班表的已排數較少，請確認是否仍要覆蓋。")
+        confirm = st.checkbox("我已核對本月試排結果，確認覆蓋正式班表",
+                              key="confirm_generated_" + month_key)
+        if st.button("確認儲存本月試排", key="save_generated_" + month_key, disabled=not confirm):
             try:
-                save_month(month_key, result[0], result[1])
-                st.session_state["schedule_result"] = result
-                st.success("已儲存；注意本操作會覆蓋該月原班表。")
+                if configured():
+                    save_confirmed_preview(month_key, next_rows, next_pending, draft["base"])
+                st.session_state["schedule_result"] = (next_rows, next_pending)
+                st.session_state.pop(preview_key, None)
+                st.session_state.pop("calendar_editor", None)
+                st.success("已儲存本月班表。" if configured() else "已更新本機班表。")
+                st.rerun()
             except Exception as exc:
-                st.error("儲存失敗：" + str(exc))
+                st.error("未儲存：" + str(exc))
+        if st.button("取消本次試排", key="discard_generated_" + month_key):
+            st.session_state.pop(preview_key, None)
+            st.rerun()
 
 raw_scheduled, pending = st.session_state.get("schedule_result", (pd.DataFrame(), pd.DataFrame()))
 scheduled = raw_scheduled
@@ -1469,15 +1492,13 @@ if "schedule_result" in st.session_state:
     for record in saved_customers:
         details = record.get("details") or {}
         weeks, week_error = parse_limited_weeks(details.get("特殊限制／備註", ""))
-        if frequency(details.get("施工頻率", "")) == 2 and not weeks and not week_error:
-            weeks = {1, 3}
         if weeks and not week_error:
             customer_name = str(details.get("客戶／案場") or record["customer_key"]).strip()
             week_limits[customer_name] = weeks
             visits = frequency(details.get("施工頻率", ""))
             if visits > 1:
-                base = visit_week_limits(weeks, visits, month)
-                alternate = shifted_visit_week_limits(weeks, visits, month)
+                base = visit_week_limits(weeks, visits, month, explicit=True)
+                alternate = None
                 for visit_num, allowed_weeks in enumerate(base, start=1):
                     if alternate:
                         # Each visit can use its original or shifted
@@ -2013,3 +2034,4 @@ with tab_schedule:
             show_calendar(scheduled, leave, buffer, max_jobs, day_end_minutes,
                           week_limits=week_limits, paired_week_limits=paired_week_limits,
                           read_only=True)
+
