@@ -24,11 +24,7 @@ from customer_constraints import customer_start_options, effective_weekdays
 from route_preferences import area_relation, fixed_route_weekday, normalized_area, route_pair_rank
 from songchuan_group import is_songchuan
 from team_rules import required_staff, team_members
-from week_restrictions import week_matches, week_of_month
-
-BLOCKED_DATES = {date(2027, 1, 1)} | {
-    date(2027, 2, 4) + timedelta(days=i) for i in range(6)
-}
+from week_restrictions import BLOCKED_DATES, week_matches, week_of_month
 
 
 def _minutes(value):

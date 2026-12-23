@@ -14,7 +14,9 @@ def make_job(name, visit, week, order=0, blocked=(), techs=("A",)):
 
 
 def fixture():
-    month = date(2027, 1, 1)  # Friday: week 1 has a valid weekday.
+    # Mar 1, 2027 is Monday: week 1 is schedulable, so the default 1/3
+    # plan applies and the 2/4 paired fallback is available.
+    month = date(2027, 3, 1)
     dates = [month + timedelta(days=i) for i in range(31)]
     occupied = {(day, tech): [] for day in dates for tech in "ABCD"}
     scheduled = []

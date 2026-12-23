@@ -100,9 +100,11 @@ def customer_start_options(value, note, duration, end_minutes=1140):
                 if explicit:
                     raw = explicit.group(1)
     matches = list(_CLOCK.finditer(raw))
-    clocks = [int(m.group(1)) * 60 + int(m.group(2)) for m in matches]
-    if any(t >= 1440 or t < 0 for t in clocks):
+    # Validate hour/minute separately: "9:99" must not silently become
+    # 10:39, and "24:00" is not a valid start time.
+    if any(int(m.group(1)) > 23 or int(m.group(2)) > 59 for m in matches):
         return [], "施工時間格式無效"
+    clocks = [int(m.group(1)) * 60 + int(m.group(2)) for m in matches]
     ranges, exact = [], []
     if not matches:
         ranges = [(480, end_minutes)]
@@ -138,6 +140,8 @@ def customer_start_options(value, note, duration, end_minutes=1140):
         r"(?:過後|以後|之後|後)", notes)
     if after:
         hour = int(after.group(1))
+        if hour > 23 or int(after.group(2) or 0) > 59:
+            return [], "施工時間格式無效"
         if notes[after.start():after.start() + 2] == "下午" and hour < 12:
             hour += 12
         lower = hour * 60 + int(after.group(2) or 0)
@@ -145,6 +149,8 @@ def customer_start_options(value, note, duration, end_minutes=1140):
     before = re.search(r"(?:平日)?(下午|上午|早上)?\s*(\d{1,2})(?::(\d{2}))?\s*點?\s*(?:以前|之前|前)(?![往])", notes)
     if before:
         hour = int(before.group(2))
+        if hour > 23 or int(before.group(3) or 0) > 59:
+            return [], "施工時間格式無效"
         if before.group(1) == "下午" and hour < 12:
             hour += 12
         upper = hour * 60 + int(before.group(3) or 0)
@@ -153,6 +159,8 @@ def customer_start_options(value, note, duration, end_minutes=1140):
         starts = {t for t in starts if t + duration <= 840 or t >= 960}
     fixed = re.search(r"固定\s*(\d{1,2}):(\d{2})\s*施工", notes)
     if fixed:
+        if int(fixed.group(1)) > 23 or int(fixed.group(2)) > 59:
+            return [], "施工時間格式無效"
         required = int(fixed.group(1)) * 60 + int(fixed.group(2))
         starts = {t for t in starts if t == required}
     if "只能安排第一週跟第三週早上9:00或9:30" in notes:

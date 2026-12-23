@@ -43,12 +43,32 @@ def _fits(job, day, tech, begin, appointments, days_off, travel, limit,
                           + [(begin, finish)])
 
 
+def _same_shop_on_day(occupied, day, name, exclude_job=None):
+    """Whether any technician already visits this shop on ``day``.
+
+    The main allocator forbids visiting one shop twice on the same day;
+    rescue must apply the same rule across technicians, not only within
+    the candidate technician's own appointments.
+    """
+    for (other_day, _tech), appointments in occupied.items():
+        if other_day != day:
+            continue
+        for item in appointments:
+            if item["job"] is exclude_job:
+                continue
+            if item["job"]["name"] == name:
+                return True
+    return False
+
+
 def _new_slot(job, origin_day, dates, occupied, days_off, travel, limit,
               area_relation, lunch_possible, end_minutes=1020):
     for day in sorted(dates, key=lambda d: (abs((d - origin_day).days), d)):
         if (not job["earliest"] <= day.day <= job["latest"]
                 or not week_allowed(job, day)
-                or day.weekday() not in job["permitted"]):
+                or day.weekday() not in job["permitted"]
+                or _same_shop_on_day(occupied, day, job["name"],
+                                     exclude_job=job)):
             continue
         for tech in job["techs"]:
             if day.isoformat() in days_off.get(tech, set()):
@@ -110,6 +130,9 @@ def rescue_pending(unplaced, occupied, scheduled, dates, days_off, travel, limit
                     if blocker["job"].get("min_staff", 1) > 1:
                         continue
                     appointments.remove(blocker)
+                    if _same_shop_on_day(occupied, day, job["name"]):
+                        appointments.append(blocker)
+                        continue
                     if not _fits(job, day, tech, begin, appointments, days_off, travel,
                                  limit, area_relation, lunch_possible, end_minutes):
                         appointments.append(blocker)

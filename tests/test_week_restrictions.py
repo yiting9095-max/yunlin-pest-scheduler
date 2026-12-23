@@ -84,7 +84,10 @@ class WeekRestrictionTests(unittest.TestCase):
         self.assertEqual(describe_weeks(job["weeks"]), "最後一週")
 
     def test_twice_monthly_in_week_one_and_three(self):
-        limits = visit_week_limits({1, 3}, 2, date(2027, 1, 1))
+        # Explicit customer limit: never shifted, even though
+        # 2027-01-01 is a blocked holiday.
+        limits = visit_week_limits({1, 3}, 2, date(2027, 1, 1),
+                                   explicit=True)
         self.assertEqual(limits, [{1}, {3}])
         self.assertTrue(week_matches(limits[0], date(2027, 1, 1)))
         self.assertFalse(week_matches(limits[0], date(2027, 1, 5)))
@@ -121,15 +124,22 @@ class WeekRestrictionTests(unittest.TestCase):
         self.assertFalse(week_matches(limits[1], date(2028, 1, 10)))
 
     def test_week_one_with_weekday_does_not_shift(self):
-        # Jan 1, 2027 is Friday, so week 1 has a weekday.
-        month = date(2027, 1, 1)
+        # Mar 1, 2027 is Monday: week 1 is schedulable, so the default
+        # plan stays 1/3 and 2/4 remains the paired fallback.
+        month = date(2027, 3, 1)
         self.assertTrue(first_week_has_weekday(month))
         self.assertEqual(visit_week_limits({1, 3}, 2, month), [{1}, {3}])
-        # The primary plan stays 1/3. The caller may try 2/4 as a
-        # complete pair only if it cannot fit the primary plan.
         self.assertEqual(shifted_visit_week_limits({1, 3}, 2, month),
                          [{2}, {4}])
-        self.assertFalse(week_matches({1}, date(2027, 1, 5)))
+        self.assertFalse(week_matches({1}, date(2027, 3, 8)))
+        # Jan 1, 2027 is a Friday holiday: week 1 has a weekday but no
+        # schedulable date, so the default pair moves to 2/4 up front
+        # and there is no second fallback.
+        january = date(2027, 1, 1)
+        self.assertTrue(first_week_has_weekday(january))
+        self.assertEqual(visit_week_limits({1, 3}, 2, january),
+                         [{2}, {4}])
+        self.assertIsNone(shifted_visit_week_limits({1, 3}, 2, january))
 
     def test_shifted_pair_only_for_week_one_three_pattern(self):
         self.assertIsNone(shifted_visit_week_limits({1, 3}, 2, date(2027, 8, 1)))

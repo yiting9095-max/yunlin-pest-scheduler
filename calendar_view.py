@@ -47,6 +47,25 @@ def validate_schedule(df, days_off, travel, limit, end_minutes=1020,
             if 1 in visits and 2 in visits and (visits[1], visits[2]) not in plans:
                 issues.append(
                     f"{shop_name} 每月兩次只能整組排第1、3週或第2、4週，不能只順延其中一趟")
+    # The same shop + visit number must appear at most once; duplicated
+    # rows otherwise double-book the customer without any warning.
+    if "店家" in df.columns and "第幾次" in df.columns:
+        seen_visits = {}
+        for i, r in df.iterrows():
+            shop_name = str(r.get("店家", "")).strip()
+            try:
+                visit_num = int(float(r.get("第幾次", 1)))
+            except (ValueError, TypeError):
+                continue
+            if not shop_name:
+                continue
+            key = (shop_name, visit_num)
+            if key in seen_visits:
+                issues.append(
+                    f"第 {i+1} 列：{shop_name} 第{visit_num}次重複排班"
+                    f"（與第 {seen_visits[key]+1} 列相同）")
+            else:
+                seen_visits[key] = i
     expanded = []
     for i, r in df.iterrows():
         try:

@@ -11,6 +11,7 @@ Casual mentions of past visits do not constrain scheduling.
 import calendar
 import re
 import unicodedata
+from datetime import date, timedelta
 
 _CHINESE = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6}
 _NUMBER = r"(?:\d+|[一二三四五六])"
@@ -27,6 +28,54 @@ _MONTHLY = re.compile(rf"(?:每個?月)\s*(?P<body>{_BODY})")
 _LAST_WEEK = re.compile(r"(?:限定|僅限|只限|只能|限制|指定|限)\s*(?:每月)?\s*最後(?:一|1)週")
 _LAST_WEEK_ONLY = re.compile(r"\s*(?:每月)?\s*最後(?:一|1)週\s*")
 LAST_WEEK = 0  # Dynamic sentinel: last Monday–Sunday calendar week, 4th/5th/6th.
+
+# Company-wide non-schedulable dates (holidays / closures). Keep this as the
+# single source of truth: allocate(), region clustering and the week-pair
+# decision must all agree on which dates actually exist for scheduling.
+BLOCKED_DATES = {date(2027, 1, 1)} | {
+    date(2027, 2, 4) + timedelta(days=i) for i in range(6)
+}
+
+
+def is_schedulable_day(day, blocked_dates=None):
+    """Whether a date can be scheduled: Mon–Fri and not a blocked date."""
+    blocked = BLOCKED_DATES if blocked_dates is None else blocked_dates
+    return day.weekday() < 5 and day not in blocked
+
+
+def month_schedulable_dates(month, blocked_dates=None):
+    """All actually schedulable dates in the month containing ``month``."""
+    last_day = calendar.monthrange(month.year, month.month)[1]
+    return [
+        day for day in (date(month.year, month.month, d)
+                        for d in range(1, last_day + 1))
+        if is_schedulable_day(day, blocked_dates)
+    ]
+
+
+def first_week_has_schedulable_day(month, schedulable_dates=None):
+    """Whether week 1 contains at least one actually schedulable date.
+
+    Unlike first_week_has_weekday(), holidays/closures are deducted: a
+    month starting on a Friday that is itself a holiday (e.g. 2027-01-01)
+    has no schedulable day in week 1 even though it contains a weekday.
+    """
+    dates = (month_schedulable_dates(month) if schedulable_dates is None
+             else schedulable_dates)
+    return any(week_of_month(day) == 1 for day in dates)
+
+
+def default_twice_monthly_weeks(month, schedulable_dates=None):
+    """System-default week pair for twice-monthly customers with no
+    explicit week restriction.
+
+    Normally weeks 1 and 3; when week 1 has no actually schedulable date
+    the pair is decided up front as weeks 2 and 4 instead of relying on
+    after-the-fact rescue. Explicit customer restrictions never use this.
+    """
+    if first_week_has_schedulable_day(month, schedulable_dates):
+        return {1, 3}
+    return {2, 4}
 _TOKEN = re.compile(rf"(?:第\s*)?(?P<num>{_NUMBER})\s*週?")
 _RANGE = {"~", "～", "-", "至", "到"}
 _LIST = {"、", ",", "，", "/", "或", "及", "和", "與", "跟"}
@@ -154,13 +203,18 @@ def first_week_has_weekday(month):
     return calendar.monthrange(month.year, month.month)[0] < 5
 
 
-def visit_week_limits(weeks, count, month):
+def visit_week_limits(weeks, count, month, explicit=False,
+                      schedulable_dates=None):
     """Assign monthly visits to designated Monday–Sunday calendar weeks.
 
-    For exactly two visits limited to weeks 1 and 3, shift BOTH visits
-    one calendar week later (weeks 2 and 4) if week 1 has no Mon–Fri date.
-    When week 1 contains a weekday, start with weeks 1 and 3. The caller
-    may try shifted_visit_week_limits() if the original pair cannot fit.
+    For exactly two visits on the system-default weeks 1 and 3, shift BOTH
+    visits one calendar week later (weeks 2 and 4) if week 1 has no
+    actually schedulable date (weekends and holidays/closures deducted).
+    Explicit customer restrictions (``explicit=True``) are never shifted
+    automatically: if week 1 cannot be scheduled the visit stays pending
+    for manual confirmation instead of silently moving to another week.
+    When week 1 is schedulable, start with weeks 1 and 3; the caller may
+    try shifted_visit_week_limits() if the original pair cannot fit.
     """
     if not weeks:
         return [None for _ in range(count)]
@@ -168,24 +222,31 @@ def visit_week_limits(weeks, count, month):
         month_last_week(month) if week == LAST_WEEK else week
         for week in weeks
     }
-    if count == 2 and resolved == {1, 3} and not first_week_has_weekday(month):
+    if (count == 2 and resolved == {1, 3} and not explicit
+            and not first_week_has_schedulable_day(month, schedulable_dates)):
         return [{2}, {4}]
     if count > 1 and len(resolved) == count:
         return [{week} for week in sorted(resolved)]
     return [set(weeks) for _ in range(count)]
 
 
-def shifted_visit_week_limits(weeks, count, month):
+def shifted_visit_week_limits(weeks, count, month, explicit=False,
+                              schedulable_dates=None):
     """Return the optional paired fallback for monthly week-1/week-3 visits.
 
     The normal plan is weeks 1 and 3. If it cannot be completed because of
     leave, customer weekday/time restrictions, capacity or conflicts, BOTH
     visits may instead use weeks 2 and 4. Never mix the two plans.
 
-    When week 1 has no weekdays, visit_week_limits() already chooses 2/4,
-    so there is no second fallback to attempt.
+    This fallback only applies to the system-default preference. Explicit
+    customer restrictions are never shifted automatically. When week 1 has
+    no schedulable date, visit_week_limits() already chooses 2/4 for the
+    default preference, so there is no second fallback to attempt.
     """
-    if count == 2 and weeks == {1, 3} and first_week_has_weekday(month):
+    if explicit:
+        return None
+    if (count == 2 and weeks == {1, 3}
+            and first_week_has_schedulable_day(month, schedulable_dates)):
         return [{2}, {4}]
     return None
 
