@@ -77,3 +77,98 @@ def shift_unplaced_pairs(jobs, remaining, occupied, scheduled, place_job, month)
         shifted.append(pair[0]["name"])
 
     return remaining, shifted
+
+
+
+def fill_fifth_week(jobs, remaining, occupied, scheduled, place_job, month, dates):
+    """Complete unrestricted pairs using week 5 without sacrificing bookings.
+
+    First preserve visit 1 when possible; otherwise try an atomic pair
+    replacement. Candidate dates retain all normal placement constraints.
+    This pass only applies to the normal 1/3 or 2/4 preferred pairs.
+    """
+    from week_restrictions import fifth_week_pairs, week_of_month, FIFTH_WEEK_MIN_GAP
+
+    plans = fifth_week_pairs(month, dates)
+    if not plans or not remaining:
+        return remaining, []
+    groups = {}
+    for job in jobs:
+        if not job.get("explicit_weeks"):
+            groups.setdefault((job["order"], job["name"]), []).append(job)
+    completed = []
+    for pair in groups.values():
+        pair.sort(key=lambda j: j["visit"])
+        if len(pair) != 2 or [j["visit"] for j in pair] != [1, 2]:
+            continue
+        first, second = pair
+        if (first.get("weeks"), second.get("weeks")) not in (({1}, {3}), ({2}, {4})):
+            continue
+        ids = {id(j) for j in pair}
+        pending_ids = {id(j) for j in remaining}
+        if not ids & pending_ids:
+            continue
+        before_rows = scheduled[:]
+        before_slots = {k: v[:] for k, v in occupied.items()}
+        originals = [(j["weeks"], j["earliest"], j["latest"]) for j in pair]
+
+        def restore():
+            scheduled[:] = before_rows
+            for k, slots in before_slots.items():
+                occupied[k][:] = slots
+            for j, (weeks, earliest, latest) in zip(pair, originals):
+                j.update(weeks=weeks, earliest=earliest, latest=latest)
+
+        def booked(job):
+            return next((d for (d, _), slots in occupied.items()
+                         if any(item["job"] is job for item in slots)), None)
+
+        def detach_all():
+            removed = {id(item["schedule_row"]) for slots in occupied.values()
+                       for item in slots if id(item["job"]) in ids}
+            for slots in occupied.values():
+                slots[:] = [item for item in slots if id(item["job"]) not in ids]
+            scheduled[:] = [r for r in scheduled if id(r) not in removed]
+
+        def put_second(day):
+            second["weeks"] = {5}
+            second["earliest"] = max(originals[1][1], day.day + FIFTH_WEEK_MIN_GAP)
+            return place_job(second)
+
+        success = False
+        try:
+            first_day = booked(first)
+            if first_day and id(second) in pending_ids and (week_of_month(first_day), 5) in plans:
+                success = put_second(first_day)
+                if not success:
+                    restore()
+            if not success:
+                # Try the earlier dates one at a time, so a greedy choice
+                # late in week 3 cannot hide a valid ten-day gap.
+                for earlier, _ in plans:
+                    for day in dates:
+                        if week_of_month(day) != earlier:
+                            continue
+                        if not originals[0][1] <= day.day <= originals[0][2]:
+                            continue
+                        if not any(week_of_month(d) == 5 and
+                                   (d-day).days >= FIFTH_WEEK_MIN_GAP for d in dates):
+                            continue
+                        restore()
+                        detach_all()
+                        first.update(weeks={earlier}, earliest=day.day, latest=day.day)
+                        if place_job(first) and put_second(day):
+                            success = True
+                            first.update(earliest=originals[0][1], latest=originals[0][2])
+                            break
+                    if success:
+                        break
+            if not success:
+                restore()
+                continue
+        except Exception:
+            restore()
+            raise
+        remaining = [j for j in remaining if id(j) not in ids]
+        completed.append(first["name"])
+    return remaining, completed

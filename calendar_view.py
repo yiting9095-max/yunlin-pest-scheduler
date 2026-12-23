@@ -3,7 +3,7 @@ from datetime import date, timedelta, datetime
 import pandas as pd
 import streamlit as st
 from team_rules import required_staff, team_members
-from week_restrictions import week_matches, describe_weeks, week_of_month
+from week_restrictions import week_matches, describe_weeks, week_of_month, FIFTH_WEEK_MIN_GAP
 
 FIELDS = ["日期", "師傅", "協作師傅", "開始", "結束", "區域", "店家", "第幾次"]
 
@@ -40,13 +40,16 @@ def validate_schedule(df, days_off, travel, limit, end_minutes=1020,
                 try:
                     visit = int(float(row.get("第幾次", 1)))
                     if visit in (1, 2):
-                        visits[visit] = week_of_month(
-                            date.fromisoformat(str(row["日期"])[:10]))
+                        visits[visit] = date.fromisoformat(str(row["日期"])[:10])
                 except (ValueError, TypeError):
                     continue
-            if 1 in visits and 2 in visits and (visits[1], visits[2]) not in plans:
-                issues.append(
-                    f"{shop_name} 每月兩次只能整組排第1、3週或第2、4週，不能只順延其中一趟")
+            if 1 in visits and 2 in visits:
+                pair = (week_of_month(visits[1]), week_of_month(visits[2]))
+                if pair not in plans:
+                    allowed = "／".join(f"第{a}、{b}週" for a, b in sorted(plans))
+                    issues.append(f"{shop_name} 每月兩次只能整組排{allowed}，不能只順延其中一趟")
+                elif pair[1] == 5 and (visits[2] - visits[1]).days < FIFTH_WEEK_MIN_GAP:
+                    issues.append(f"{shop_name} 第五週補排施工間隔至少10天")
     # The same shop + visit number must appear at most once; duplicated
     # rows otherwise double-book the customer without any warning.
     if "店家" in df.columns and "第幾次" in df.columns:
@@ -184,4 +187,5 @@ def show_calendar(df, days_off, travel, limit, end_minutes=1020,
         st.success("未發現基本日期、休假、工時與交通緩衝衝突；仍須人工核對客戶限制及實際路程")
         st.download_button("下載手動調整後 CSV", edited.to_csv(index=False).encode("utf-8-sig"), file_name="手動調整排班.csv", mime="text/csv")
     return edited, issues
+
 

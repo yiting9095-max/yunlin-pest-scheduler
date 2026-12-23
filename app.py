@@ -11,7 +11,7 @@ from quick_visit_edit import matches_saved_snapshot, show_quick_visit_editor, sh
 from schedule_store import configured, load_month, save_month, list_months, load_customers, upsert_customers, api
 from schedule_repair import rescue_pending, pending_reason
 from region_cluster import propose_region_clustering
-from schedule_fallback import shift_unplaced_pairs
+from schedule_fallback import shift_unplaced_pairs, fill_fifth_week
 from team_rules import required_staff
 from customer_constraints import effective_weekdays, customer_start_options
 from month_wall_calendar import build_month_wall_calendar, calendar_filename
@@ -25,7 +25,7 @@ from songchuan_group import is_songchuan, plan_songchuan_day
 from week_restrictions import (parse_limited_weeks, week_allowed, visit_week_limits,
                                shifted_visit_week_limits, month_week_ranges,
                                default_twice_monthly_weeks,
-                               month_schedulable_dates)
+                               month_schedulable_dates, fifth_week_pairs)
 from schedule_guard import overwrite_decision
 
 st.set_page_config(
@@ -775,6 +775,10 @@ def _allocate_once(df, start, travel, limit, days_off, end_minutes=1140, strateg
                     + "、".join(shifted_names[:12])
                     + ("等" if len(shifted_names) > 12 else "")
                     + "（第1、3週 → 第2、4週）。")
+        remaining, fifth_names = fill_fifth_week(
+            jobs, remaining, occupied, scheduled, place_job, start, dates)
+        if fifth_names:
+            st.info(f"第五週彈性補排完成 {len(fifth_names)} 家每月兩次客戶（施工間隔至少10天）。")
         # Transactional relocation: remove one existing booking, fit the pending
         # visit, then reinsert the displaced visit using the normal constraints.
         if start.month == 2:
@@ -1546,14 +1550,22 @@ if "schedule_result" in st.session_state:
                                          explicit=explicit_weeks)
                 alternate = shifted_visit_week_limits(
                     weeks, visits, month, explicit=explicit_weeks)
-                for visit_num, allowed_weeks in enumerate(base, start=1):
+                if not explicit_weeks and visits == 2 and month.month != 2:
+                    plans = {(next(iter(base[0])), next(iter(base[1])))}
                     if alternate:
-                        # Each visit can use its original or shifted
-                        # week, but the two visits must move together.
-                        allowed_weeks = allowed_weeks | alternate[visit_num - 1]
-                    week_limits[(customer_name, visit_num)] = allowed_weeks
-                if alternate:
-                    paired_week_limits[customer_name] = {(1, 3), (2, 4)}
+                        plans.add((2, 4))
+                    plans.update(fifth_week_pairs(month))
+                    paired_week_limits[customer_name] = plans
+                    for visit_num in (1, 2):
+                        week_limits[(customer_name, visit_num)] = {
+                            pair[visit_num - 1] for pair in plans}
+                else:
+                    for visit_num, allowed_weeks in enumerate(base, start=1):
+                        if alternate:
+                            allowed_weeks = allowed_weeks | alternate[visit_num - 1]
+                        week_limits[(customer_name, visit_num)] = allowed_weeks
+                    if alternate:
+                        paired_week_limits[customer_name] = {(1, 3), (2, 4)}
     # Manual edits affect only this month's saved schedule.
     import hashlib
     import re
@@ -2081,3 +2093,4 @@ with tab_schedule:
             show_calendar(scheduled, leave, buffer, max_jobs, day_end_minutes,
                           week_limits=week_limits, paired_week_limits=paired_week_limits,
                           read_only=True)
+
