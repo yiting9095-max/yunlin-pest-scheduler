@@ -265,3 +265,19 @@ def describe_weeks(weeks):
 
 def week_allowed(job, day):
     return week_matches(job.get("weeks"), day)
+
+
+# Fifth-week rescue is a soft preference for unrestricted two-visit customers.
+FIFTH_WEEK_MIN_GAP = 10
+
+
+def fifth_week_pairs(month, schedulable_dates=None):
+    """Return feasible earlier-week/5th-week pairs, in preference order."""
+    dates = list(month_schedulable_dates(month) if schedulable_dates is None
+                 else schedulable_dates)
+    fifth = [d for d in dates if week_of_month(d) == 5]
+    if not fifth:
+        return []
+    return [(w, 5) for w in (2, 3, 1)
+            if any(week_of_month(d) == w and
+                   (max(fifth) - d).days >= FIFTH_WEEK_MIN_GAP for d in dates)]
